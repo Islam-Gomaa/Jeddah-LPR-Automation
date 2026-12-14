@@ -35,6 +35,14 @@
   },
   "Permits": {
     "employeeType": "Employee",
-    "visitorType": "Visitor"
+    "visitorType": "Visitor",
+    "VEHICLE_TYPE": "Sedan",
+    "PROJECT": "test new project",
+    "DRIVER": "Automation Driver",
+    "VISIT_REASON" : "Automation visit",
+    "CREATED_MESSAGE" : "Created successfully",
+    "REQUIRED_FIELD_MESSAGE" : "This field is required",
+    "INCOMPLETE_PLATE_MESSAGE" : "Please enter both letters and numbers",
+    "TYPE_REQUIRED_MESSAGE" : "The type field is required."
   }
 }

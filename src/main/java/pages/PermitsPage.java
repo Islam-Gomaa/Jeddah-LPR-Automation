@@ -47,7 +47,7 @@ public class PermitsPage extends BasePage<PermitsPage> {
         this.wait = new WebDriverWait(driver, Duration.ofSeconds(10));
     }
 
-    // ==================== Locators: Form ====================
+    // Locators: Form
 
     private final By addPermitBtn = By.xpath("//p[.='Add']");
 
@@ -108,7 +108,7 @@ public class PermitsPage extends BasePage<PermitsPage> {
         );
     }
 
-    // ==================== Locators: Date/Time Picker ====================
+    // Locators: Date/Time Picker
 
     private final By pickerContainer = By.cssSelector(".picker-container");
 
@@ -132,11 +132,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
                     + "//div[contains(@class,'picker-actions')]"
                     + "//button[normalize-space()='Cancel']");
 
-    /*
-     * Day buttons are identified by aria-label, e.g. "Sunday, November 1, 2026"
-     * or "Today, Sunday, November 22, 2026". Disabled days have no data-v-date
-     * attribute, so aria-label is the only attribute present on every day.
-     */
     private By calendarDayButton(LocalDate date) {
         return By.xpath(
                 "//div[contains(@class,'picker-container')]"
@@ -160,7 +155,7 @@ public class PermitsPage extends BasePage<PermitsPage> {
                         + "[.//label[normalize-space()='" + label + "']]//input");
     }
 
-    // ==================== Locators: Table & Pop-ups ====================
+    // Locators: Table & Pop-ups
 
     private final By noDataRow = By.cssSelector("tr.v-data-table-rows-no-data");
 
@@ -188,17 +183,16 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return By.xpath(permitRow(plate) + "//button[contains(@class,'delete')]");
     }
 
-    // ==================== Plate Helpers ====================
+    private By permitEditBtn(SaudiPlate plate) {
+        return By.xpath(permitRow(plate) + "//button[contains(@class,'edit')]");
+    }
+
+    // Plate Helpers
 
     private static String englishLetters(SaudiPlate plate) {
         return plate.getPlateEn().split(" ")[1];
     }
 
-    /*
-     * plateAr stores the letters in right-to-left display order (as shown in the table).
-     * The OTP inputs are left-to-right and the application keeps the Arabic and English
-     * inputs in sync position by position, so the Arabic letters are typed reversed.
-     */
     private static String arabicLettersInInputOrder(SaudiPlate plate) {
         return new StringBuilder(plate.getPlateAr().split(" ")[0]).reverse().toString();
     }
@@ -215,8 +209,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return actual == expected;
     }
 
-    // One character per OTP input. The app may already have filled the input
-    // from the other plate group, in which case typing it again is skipped.
     private void typePlateCharacter(By input, char character) {
         WebElement element = wait.until(ExpectedConditions.elementToBeClickable(input));
         String current = element.getDomProperty("value");
@@ -251,11 +243,7 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return value.toString();
     }
 
-    private String getEnteredPlate(int group) {
-        return readPlateInputs("text", 3, group) + " " + readPlateInputs("numeric", 4, group);
-    }
-
-    // ==================== Form Actions ====================
+    // Form Actions
 
     @Step("Click Add Permits Button")
     public PermitsPage clickAddPermitBtn() {
@@ -280,24 +268,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return this;
     }
 
-    @Step("Enter plate numbers without letters: {plate}")
-    public PermitsPage enterPlateNumberWithoutLetters(SaudiPlate plate) {
-        String number = String.valueOf(plate.getPlateNumber());
-        enterPlateNumbers(number, ARABIC_PLATE_GROUP);
-        enterPlateNumbers(number, ENGLISH_PLATE_GROUP);
-        return this;
-    }
-
-    @Step("Get entered Arabic plate (letters and numbers)")
-    public String getEnteredPlateArabic() {
-        return getEnteredPlate(ARABIC_PLATE_GROUP);
-    }
-
-    @Step("Get entered English plate (letters and numbers)")
-    public String getEnteredPlateEnglish() {
-        return getEnteredPlate(ENGLISH_PLATE_GROUP);
-    }
-
     private PermitsPage selectFromDropdown(String fieldLabel, String option) {
         click(selectField(fieldLabel));
         wait.until(ExpectedConditions.elementToBeClickable(dropdownOption(option))).click();
@@ -315,8 +285,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return selectFromDropdown(PROJECT_FIELD, projectName);
     }
 
-    // Native typing: setting the value through JavaScript (ElementActions.sendKeys)
-    // updates the DOM but not the form model, so the server rejects the field.
     private void typeText(By locator, String text) {
         WebElement input = wait.until(ExpectedConditions.elementToBeClickable(locator));
         input.clear();
@@ -347,21 +315,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return clickSaveButton();
     }
 
-    @Step("Click Close Permit form")
-    public PermitsPage clickClosePermitForm() {
-        click(closeFormBtn);
-        return this;
-    }
-
-    @Step("Check permit form is open")
-    public boolean isPermitFormOpen() {
-        try {
-            return permitForm != null && permitForm.isDisplayed();
-        } catch (StaleElementReferenceException e) {
-            return false;
-        }
-    }
-
     @Step("Wait for permit form to close")
     public boolean isPermitFormClosed() {
         try {
@@ -371,13 +324,7 @@ public class PermitsPage extends BasePage<PermitsPage> {
         }
     }
 
-    @Step("Get validation message of field: {fieldLabel}")
-    public String getValidationMessage(String fieldLabel) {
-        return wait.until(ExpectedConditions.visibilityOfElementLocated(validationMessage(fieldLabel)))
-                .getText().trim();
-    }
-
-    // ==================== Calendar Actions ====================
+    // Calendar Actions
 
     private void openDatePicker(By dateInput) {
         WebElement input = wait.until(ExpectedConditions.elementToBeClickable(dateInput));
@@ -433,18 +380,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
         wait.until(ExpectedConditions.domPropertyToBe(input, "value", expected));
     }
 
-    @Step("Open Start Date picker")
-    public PermitsPage openStartDatePicker() {
-        openDatePicker(startDateInput);
-        return this;
-    }
-
-    @Step("Open End Date picker")
-    public PermitsPage openEndDatePicker() {
-        openDatePicker(endDateInput);
-        return this;
-    }
-
     @Step("Select day in date picker: {date}")
     public PermitsPage selectDayInPicker(LocalDate date) {
         if (!navigateToMonth(YearMonth.from(date))) {
@@ -472,27 +407,7 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return this;
     }
 
-    @Step("Type hours in date picker: {hours}")
-    public PermitsPage typeHoursInPicker(String hours) {
-        WebElement input = wait.until(ExpectedConditions.elementToBeClickable(timeInput("Hours")));
-        input.click();
-        input.sendKeys(Keys.chord(Keys.CONTROL, "a"), Keys.BACK_SPACE);
-        input.sendKeys(hours);
-        return this;
-    }
 
-    @Step("Get hours value in date picker")
-    public String getHoursInPicker() {
-        return driver.findElement(timeInput("Hours")).getDomProperty("value");
-    }
-
-    @Step("Check day is selectable in date picker: {date}")
-    public boolean isDaySelectableInPicker(LocalDate date) {
-        if (!navigateToMonth(YearMonth.from(date))) {
-            return false;
-        }
-        return driver.findElement(calendarDayButton(date)).isEnabled();
-    }
 
     @Step("Confirm selected date and time")
     public PermitsPage confirmDatePicker() {
@@ -521,7 +436,7 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return this;
     }
 
-    // ==================== Public Date Methods ====================
+    // Public Date Methods
 
     @Step("Select Start Date and Time: {date} {time}")
     public PermitsPage selectStartDateTime(LocalDate date, LocalTime time) {
@@ -543,7 +458,7 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return driver.findElement(endDateInput).getDomProperty("value");
     }
 
-    // ==================== Pop-ups ====================
+    // Pop-ups
 
     @Step("Check error pop-up is displayed")
     public boolean isErrorPopupDisplayed() {
@@ -558,8 +473,7 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return this;
     }
 
-    // ==================== Table ====================
-
+    // Table
     @Step("Check permit is displayed in table: {plate}")
     public boolean isPermitDisplayedInTable(SaudiPlate plate) {
         try {
@@ -614,6 +528,16 @@ public class PermitsPage extends BasePage<PermitsPage> {
     public PermitsPage deletePermit(SaudiPlate plate) {
         WebElement row = getPermitRow(plate);
         click(permitDeleteBtn(plate));
+        wait.until(ExpectedConditions.elementToBeClickable(popupConfirmBtn)).click();
+        new WebDriverWait(driver, Duration.ofSeconds(15))
+                .until(ExpectedConditions.invisibilityOf(row));
+        return this;
+    }
+
+    @Step("Edit permit: {plate}")
+    public PermitsPage editPermit(SaudiPlate plate) {
+        WebElement row = getPermitRow(plate);
+        click(permitEditBtn(plate));
         wait.until(ExpectedConditions.elementToBeClickable(popupConfirmBtn)).click();
         new WebDriverWait(driver, Duration.ofSeconds(15))
                 .until(ExpectedConditions.invisibilityOf(row));
