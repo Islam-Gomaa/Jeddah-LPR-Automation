@@ -40,7 +40,10 @@
     "PROJECT": "test new project",
     "DRIVER": "Automation Driver",
     "VISIT_REASON" : "Automation visit",
+    "EDITED_DRIVER" : "Automation Driver Edited",
+    "EDITED_VEHICLE_TYPE" : "SUV",
     "CREATED_MESSAGE" : "Created successfully",
+    "UPDATED_MESSAGE" : "Updated successfully",
     "REQUIRED_FIELD_MESSAGE" : "This field is required",
     "INCOMPLETE_PLATE_MESSAGE" : "Please enter both letters and numbers",
     "TYPE_REQUIRED_MESSAGE" : "The type field is required."

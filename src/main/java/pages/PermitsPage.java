@@ -171,6 +171,12 @@ public class PermitsPage extends BasePage<PermitsPage> {
                 + "[.//span[normalize-space()='" + plate.getPlateNumber() + "']]]";
     }
 
+    // Table that finished loading (data rows or the no-data row) without the permit
+    private By loadedTableWithoutPermit(SaudiPlate plate) {
+        return By.xpath("//tbody[not(" + permitRow(plate).replaceFirst("//tbody", ".") + ")]"
+                + "[.//tr[td[2] or contains(@class,'v-data-table-rows-no-data')]]");
+    }
+
     private By permitRowLocator(SaudiPlate plate) {
         return By.xpath(permitRow(plate));
     }
@@ -287,7 +293,15 @@ public class PermitsPage extends BasePage<PermitsPage> {
 
     private void typeText(By locator, String text) {
         WebElement input = wait.until(ExpectedConditions.elementToBeClickable(locator));
-        input.clear();
+
+        // clear() is not used: the Edit form restores the saved value once the input is focused again
+        String current = input.getDomProperty("value");
+        if (current != null && !current.isEmpty()) {
+            input.sendKeys(Keys.END);
+            for (int i = 0; i < current.length(); i++) {
+                input.sendKeys(Keys.BACK_SPACE);
+            }
+        }
         input.sendKeys(text);
         wait.until(ExpectedConditions.domPropertyToBe(input, "value", text));
     }
@@ -308,6 +322,34 @@ public class PermitsPage extends BasePage<PermitsPage> {
     public PermitsPage enterVisitReason(String reason) {
         typeText(visitReasonInput, reason);
         return this;
+    }
+
+    // The Edit form fills its inputs after opening, so wait for a value before reading it
+    private String readFormValue(By locator) {
+        return wait.until(d -> {
+            String value = d.findElement(locator).getDomProperty("value");
+            return value == null || value.isEmpty() ? null : value;
+        });
+    }
+
+    @Step("Get Vehicle Type input")
+    public WebElement getVehicleTypeInput() {
+        return driver.findElement(vehicleTypeInput);
+    }
+
+    @Step("Get Vehicle Type value")
+    public String getVehicleTypeValue() {
+        return readFormValue(vehicleTypeInput);
+    }
+
+    @Step("Get Reason for visit input")
+    public WebElement getVisitReasonInput() {
+        return driver.findElement(visitReasonInput);
+    }
+
+    @Step("Get Reason for visit value")
+    public String getVisitReasonValue() {
+        return readFormValue(visitReasonInput);
     }
 
     @Step("Click Save Permit")
@@ -499,6 +541,11 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return wait.until(ExpectedConditions.visibilityOfElementLocated(permitRowLocator(plate)));
     }
 
+    @Step("Get permit ID in table")
+    public String getPermitIdInTable(SaudiPlate plate) {
+        return getText(permitCell(plate, 1));
+    }
+
     @Step("Get English plate in table")
     public String getPlateEnglishInTable(SaudiPlate plate) {
         return getText(permitCell(plate, 2));
@@ -526,21 +573,20 @@ public class PermitsPage extends BasePage<PermitsPage> {
 
     @Step("Delete permit: {plate}")
     public PermitsPage deletePermit(SaudiPlate plate) {
-        WebElement row = getPermitRow(plate);
+        getPermitRow(plate);
         click(permitDeleteBtn(plate));
         wait.until(ExpectedConditions.elementToBeClickable(popupConfirmBtn)).click();
+        // The row disappears while the request is still running, so wait for the reloaded table
         new WebDriverWait(driver, Duration.ofSeconds(15))
-                .until(ExpectedConditions.invisibilityOf(row));
+                .until(ExpectedConditions.presenceOfElementLocated(loadedTableWithoutPermit(plate)));
         return this;
     }
 
     @Step("Edit permit: {plate}")
     public PermitsPage editPermit(SaudiPlate plate) {
-        WebElement row = getPermitRow(plate);
+        getPermitRow(plate);
         click(permitEditBtn(plate));
-        wait.until(ExpectedConditions.elementToBeClickable(popupConfirmBtn)).click();
-        new WebDriverWait(driver, Duration.ofSeconds(15))
-                .until(ExpectedConditions.invisibilityOf(row));
+        permitForm = wait.until(ExpectedConditions.visibilityOfElementLocated(permitFormLocator));
         return this;
     }
 }
