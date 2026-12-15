@@ -54,6 +54,6 @@ public class BaseTests {
         recorder.stopRecording();
 
         System.out.println("Recording stopped");
-//                    driver.quit();
+                   driver.quit();
     }
 }
