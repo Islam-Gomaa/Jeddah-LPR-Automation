@@ -3,7 +3,6 @@ package pages;
 import api.SaudiPlate;
 import api.SaudiPlateGenerator;
 import io.qameta.allure.Step;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -22,7 +21,6 @@ import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.WebDriverWait;
 import utilities.ConfigReader;
 import utilities.ExcelReader;
-import utilities.FileDownloads;
 import utils.Assertions;
 
 public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
@@ -31,9 +29,6 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
     }
 
     public record Counters(int total, int blocked, int active) {
-    }
-
-    public record Export(int id, String status) {
     }
 
     private static final DateTimeFormatter TABLE_DATE_FORMAT = DateTimeFormatter.ofPattern("dd-MM-yyyy");
@@ -83,20 +78,8 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
 
     private final By exportStatus = By.xpath(DIALOG + "//form//div[@role='combobox']");
 
-    private final By excelOption = By.xpath(DIALOG + "//label[normalize-space()='Excel']");
-
-    private final By submitExportBtn = By.xpath(DIALOG + "//button[@type='submit']");
-
     private final By previousYearBtn =
             By.cssSelector(".picker-container button[aria-label='Previous year']");
-
-    private final By latestExportRow = By.xpath("(" + DIALOG + "//tbody/tr[td[2]])[1]");
-
-    private final By closeDownloadsBtn = By.xpath(DIALOG + "//button[normalize-space()='Close']");
-
-    private By exportDownloadBtn(int exportId) {
-        return By.xpath(DIALOG + "//tbody/tr[td[2][normalize-space()='" + exportId + "']]/td[last()]//button");
-    }
 
     // Locators: Table
 
@@ -282,42 +265,12 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
             clickInOverlay(menuOption(status));
             waitForMenuToClose();
         }
-        click(excelOption);
-        click(submitExportBtn);
-        waitForSuccessMessage("your exports request is processing");
-        waitForDialogToClose();
-        return this;
+        return submitExport(EXCEL);
     }
 
-    // Reads the newest entry of the All Downloads dialog and closes the dialog
-    @Step("Get latest export")
-    public Export getLatestExport() {
+    @Override
+    protected void openAllDownloads() {
         click(allDownloadsBtn);
-        List<WebElement> cells = wait.until(ExpectedConditions.visibilityOfElementLocated(latestExportRow))
-                .findElements(By.tagName("td"));
-        Export export = new Export(Integer.parseInt(cells.get(1).getText().trim()), cells.get(5).getText().trim());
-        clickInOverlay(closeDownloadsBtn);
-        waitForDialogToClose();
-        return export;
-    }
-
-    @Step("Wait for an export newer than {previousId} to be ready")
-    public Export waitForNewExport(int previousId) {
-        return new WebDriverWait(driver, Duration.ofSeconds(60))
-                .withMessage("The requested export did not become ready")
-                .until(d -> {
-                    Export export = getLatestExport();
-                    return export.id() > previousId && export.status().equals("Ready") ? export : null;
-                });
-    }
-
-    @Step("Download export: {exportId}")
-    public VisitorCarsPage downloadExport(int exportId) {
-        click(allDownloadsBtn);
-        clickInOverlay(exportDownloadBtn(exportId));
-        clickInOverlay(closeDownloadsBtn);
-        waitForDialogToClose();
-        return this;
     }
 
     // Helpers: Car records
@@ -390,10 +343,7 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
     public List<List<String>> exportAndReadCars(int yearsBack, String status) {
         int previousExportId = getLatestExport().id();
         int exportId = exportToExcel(yearsBack, status).waitForNewExport(previousExportId).id();
-
-        Path folder = FileDownloads.useNewFolder(driver);
-        downloadExport(exportId);
-        return ExcelReader.readRows(FileDownloads.waitForFile(driver, folder, ".xlsx"));
+        return ExcelReader.readRows(downloadExport(exportId, ".xlsx"));
     }
 
     // Assertions and Validations

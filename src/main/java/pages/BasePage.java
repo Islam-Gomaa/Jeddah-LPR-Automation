@@ -6,11 +6,13 @@ import org.openqa.selenium.interactions.Actions;
 import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.WebDriverWait;
 import utilities.ElementActions;
+import utilities.FileDownloads;
 import utilities.Waits;
 import utils.Assertions;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -494,6 +496,81 @@ public class BasePage<T extends BasePage<T>> extends ElementActions {
     protected void clickClearIcon(By field, By icon) {
         new Actions(driver).moveToElement(driver.findElement(field)).perform();
         new WebDriverWait(driver, Duration.ofSeconds(10)).until(ExpectedConditions.elementToBeClickable(icon)).click();
+    }
+
+    // Shared list pages: Export
+
+    // A row of the All Downloads dialog. The dates are the exported range
+    public record Export(int id, String startDate, String endDate, String status) {
+    }
+
+    protected static final String EXCEL = "Excel";
+    protected static final String PDF = "Pdf";
+
+    private static final String EXPORT_DIALOG = "//div[contains(@class,'v-dialog')]";
+
+    private final By submitExportBtn = By.xpath(EXPORT_DIALOG + "//button[@type='submit']");
+
+    private final By latestExportRow = By.xpath("(" + EXPORT_DIALOG + "//tbody/tr[td[2]])[1]");
+
+    private final By closeDownloadsBtn = By.xpath(EXPORT_DIALOG + "//button[normalize-space()='Close']");
+
+    private By exportFileType(String fileType) {
+        return By.xpath(EXPORT_DIALOG + "//label[normalize-space()='" + fileType + "']");
+    }
+
+    private By exportDownloadBtn(int exportId) {
+        return By.xpath(EXPORT_DIALOG + "//tbody/tr[td[2][normalize-space()='" + exportId + "']]/td[last()]//button");
+    }
+
+    // Every page opens the dialog from a different button, so the pages that export override it
+    protected void openAllDownloads() {
+        throw new UnsupportedOperationException(getClass().getSimpleName() + " has no All Downloads");
+    }
+
+    protected void closeAllDownloads() {
+        clickInOverlay(closeDownloadsBtn);
+        waitForDialogToClose();
+    }
+
+    // Needs the Export dialog to be open and filled
+    @Step("Submit the export as {fileType}")
+    protected T submitExport(String fileType) {
+        click(exportFileType(fileType));
+        click(submitExportBtn);
+        waitForSuccessMessage("your exports request is processing");
+        waitForDialogToClose();
+        return self();
+    }
+
+    // Reads the newest entry of the All Downloads dialog and closes the dialog
+    @Step("Get latest export")
+    public Export getLatestExport() {
+        openAllDownloads();
+        List<String> cells = new WebDriverWait(driver, Duration.ofSeconds(10))
+                .until(ExpectedConditions.visibilityOfElementLocated(latestExportRow))
+                .findElements(By.tagName("td")).stream().map(cell -> cell.getText().trim()).toList();
+        closeAllDownloads();
+        return new Export(Integer.parseInt(cells.get(1)), cells.get(2), cells.get(3), cells.get(5));
+    }
+
+    @Step("Wait for an export newer than {previousId} to be ready")
+    public Export waitForNewExport(int previousId) {
+        return new WebDriverWait(driver, Duration.ofSeconds(60))
+                .withMessage("The requested export did not become ready")
+                .until(d -> {
+                    Export export = getLatestExport();
+                    return export.id() > previousId && export.status().equals("Ready") ? export : null;
+                });
+    }
+
+    @Step("Download export: {exportId}")
+    public Path downloadExport(int exportId, String extension) {
+        Path folder = FileDownloads.useNewFolder(driver);
+        openAllDownloads();
+        clickInOverlay(exportDownloadBtn(exportId));
+        closeAllDownloads();
+        return FileDownloads.waitForFile(driver, folder, extension);
     }
 
     // Shared list pages: Table loading

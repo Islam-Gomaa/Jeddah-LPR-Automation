@@ -2,6 +2,11 @@ package pages;
 
 import api.SaudiPlate;
 import io.qameta.allure.Step;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -16,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.openqa.selenium.By;
@@ -27,6 +33,7 @@ import org.openqa.selenium.interactions.Actions;
 import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.WebDriverWait;
 import utilities.ConfigReader;
+import utilities.ExcelReader;
 import utils.Assertions;
 import utils.TextUtils;
 
@@ -80,6 +87,8 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
     private static final String DETECTION_STATUS_HEADER = "Detection Status";
     private static final List<String> TABLE_COLUMNS = List.of(ID_HEADER, DATE_HEADER, "Plate Number (English)",
             "Plate Number (Arabic)", DETECTION_STATUS_HEADER, "entry status", "Management");
+    private static final List<String> EXPORT_COLUMNS = List.of("Plate number in Arabic", "Plate number in English",
+            "Entry time", "Visitor Type", "Entry Type");
     private static final List<String> PAGE_SIZES = List.of("10", "20", "30", "40", "50", "100");
 
     // No plate can have these letters and digits
@@ -87,6 +96,8 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
 
     private static final DateTimeFormatter TABLE_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter DETAILS_DATE_FORMAT = DateTimeFormatter.ofPattern("dd-MM-yyyy");
+    private static final DateTimeFormatter EXPORT_DATE_FORMAT =
+            DateTimeFormatter.ofPattern("d MMMM yyyy - hh:mm a", Locale.ENGLISH);
     private static final DateTimeFormatter FILTER_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final DateTimeFormatter PICKER_DAY_FORMAT =
             DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.ENGLISH);
@@ -137,12 +148,16 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
     }
 
     private final By tableSettingsBtn = toolbarBtn(2);
+    private final By exportBtn = toolbarBtn(3);
     private final By refreshBtn = toolbarBtn(4);
 
     private final By moreOptionsBtn = By.xpath("//button[.//i[contains(@class,'mdi-dots-vertical')]]");
 
     private static final String FILTER_MENU_ITEM = "//div[contains(@class,'v-overlay--active')]"
             + "//div[contains(@class,'v-list-item')][contains(normalize-space(),'Filter')]";
+
+    private final By openAllDownloadsBtn = By.xpath("//div[contains(@class,'v-overlay--active')]"
+            + "//div[contains(@class,'v-list-item')][contains(normalize-space(),'All Downloads')]//button");
 
     private final By openFilterBtn = By.xpath("(" + FILTER_MENU_ITEM + "//button)[1]");
 
@@ -182,6 +197,10 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
 
     private final By entryStatusFilter = filterDropdown(1);
     private final By typeFilter = filterDropdown(2);
+
+    // The Export dialog has the same date fields and dropdowns as the Filter dialog
+    private final By selectedFileType = By.cssSelector(".v-dialog.v-overlay--active input[type='radio']:checked");
+    private final By cancelExportBtn = By.xpath(FILTER_DIALOG + "//button[normalize-space()='Cancel']");
 
     private final By previousMonthBtn =
             By.cssSelector(".picker-container button[aria-label='Previous month']");
@@ -370,8 +389,7 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
         Assertions.myAssertTrue(shown.equals(month), "Date picker shows " + shown + " instead of " + month);
     }
 
-    // Returns the date with the time that the picker added to it
-    private LocalDateTime pickFilterDate(String field, LocalDate date) {
+    private void pickDate(String field, LocalDate date) {
         clickInOverlay(filterDate(field));
         goToPickerMonth(YearMonth.from(date));
         WebElement day = wait.until(ExpectedConditions.presenceOfElementLocated(pickerDay(date)));
@@ -380,6 +398,11 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
         wait.until(d -> getFilterDate(field).startsWith(date.toString()));
         wait.until(d -> Boolean.TRUE.equals(js.executeScript(
                 "return ![...document.querySelectorAll('.picker-container')].some(p => p.getClientRects().length);")));
+    }
+
+    // Returns the date with the time that the picker added to it
+    private LocalDateTime pickFilterDate(String field, LocalDate date) {
+        pickDate(field, date);
         return LocalDateTime.parse(getFilterDate(field), FILTER_DATE_FORMAT);
     }
 
@@ -420,6 +443,57 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
                 && queryParameter(url, "type").isEmpty() && queryParameter(url, "start_date").isEmpty());
         closeFilterMenu();
         return this;
+    }
+
+    // Export
+
+    // The menu that opens the dialog stays open below it
+    @Override
+    protected void openAllDownloads() {
+        click(moreOptionsBtn);
+        clickInOverlay(openAllDownloadsBtn);
+    }
+
+    @Override
+    protected void closeAllDownloads() {
+        super.closeAllDownloads();
+        closeMenu();
+    }
+
+    @Step("Open Export dialog")
+    public VisitorsLogPage openExportDialog() {
+        click(exportBtn);
+        wait.until(ExpectedConditions.elementToBeClickable(filterDate(START_DATE)));
+        return this;
+    }
+
+    @Step("Cancel export")
+    public VisitorsLogPage cancelExport() {
+        clickInOverlay(cancelExportBtn);
+        waitForDialogToClose();
+        return this;
+    }
+
+    // A null status or type is left empty
+    @Step("Fill Export dialog for {month}, entry status: {entryStatus}, type: {type}")
+    public VisitorsLogPage fillExportDialog(YearMonth month, String entryStatus, String type) {
+        pickDate(START_DATE, month.atDay(1));
+        pickDate(END_DATE, month.atEndOfMonth());
+        chooseFilterOption(entryStatusFilter, entryStatus);
+        chooseFilterOption(typeFilter, type);
+        return this;
+    }
+
+    // Adds an export to All Downloads, which can't be deleted from there
+    @Step("Export logs of {month} as {fileType}, entry status: {entryStatus}, type: {type}")
+    private Path exportAndDownload(YearMonth month, String entryStatus, String type, String fileType) {
+        int previousExportId = getLatestExport().id();
+        openExportDialog().fillExportDialog(month, entryStatus, type).submitExport(fileType);
+        Export export = waitForNewExport(previousExportId);
+        Assertions.myAssertTrue(export.startDate().equals(month.atDay(1).toString())
+                        && export.endDate().equals(month.atEndOfMonth().toString()),
+                "All Downloads does not show the exported dates of " + month + ": " + export);
+        return downloadExport(export.id(), fileType.equals(PDF) ? ".pdf" : ".xlsx");
     }
 
     // Table
@@ -944,6 +1018,105 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
         Assertions.myAssertTrue(message.equals("No data available")
                         && counters.values().stream().allMatch("0"::equals),
                 "D5: Expected 'No data available' and zero counters but found '" + message + "' and " + counters);
+        return this;
+    }
+
+    // Assertions and Validations: Export
+
+    // A finished month, so no new log can change the expected result. The one with most logs checks the most
+    private static YearMonth exportMonth(List<VisitorLog> allLogs) {
+        YearMonth currentMonth = YearMonth.now();
+        return allLogs.stream().map(log -> YearMonth.from(log.dateTime()))
+                .filter(month -> month.isBefore(currentMonth))
+                .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()))
+                .entrySet().stream().max(Map.Entry.comparingByValue())
+                .orElseThrow(() -> new AssertionError("Stage has no logs before " + currentMonth)).getKey();
+    }
+
+    private static List<VisitorLog> logsOf(YearMonth month, List<VisitorLog> logs) {
+        return select(logs, log -> YearMonth.from(log.dateTime()).equals(month));
+    }
+
+    @Step("Verify the Export dialog starts with today, no filters and PDF")
+    public VisitorsLogPage verifyExportDialog() {
+        openExportDialog();
+        String today = LocalDate.now().toString();
+        Assertions.myAssertTrue(getFilterDate(START_DATE).equals(today) && getFilterDate(END_DATE).equals(today),
+                "Export dates should start as " + today + " but are " + getFilterDate(START_DATE) + " and "
+                        + getFilterDate(END_DATE));
+        Assertions.myAssertTrue(driver.findElement(entryStatusFilter).getText().isBlank()
+                && driver.findElement(typeFilter).getText().isBlank(), "Export dialog starts with a filter");
+        Assertions.myAssertTrue("pdf".equals(driver.findElement(selectedFileType).getDomProperty("value")),
+                "PDF is not the selected file type");
+        return cancelExport();
+    }
+
+    @Step("Verify Excel export of a month")
+    public VisitorsLogPage verifyExcelExport(List<VisitorLog> allLogs) {
+        YearMonth month = exportMonth(allLogs);
+        return verifyExcelExport(month, null, null, logsOf(month, allLogs));
+    }
+
+    @Step("Verify Excel export filtered by Exit")
+    public VisitorsLogPage verifyExcelExportByEntryStatus(List<VisitorLog> allLogs) {
+        YearMonth month = exportMonth(allLogs);
+        return verifyExcelExport(month, EXIT, null,
+                select(logsOf(month, allLogs), log -> log.entryStatus().equals(EXIT)));
+    }
+
+    // The table does not show the type, so the expected logs are the ones its own Type filter lists
+    @Step("Verify Excel export filtered by Visitor")
+    public VisitorsLogPage verifyExcelExportByType(List<VisitorLog> allLogs) {
+        YearMonth month = exportMonth(allLogs);
+        List<VisitorLog> visitorLogs = logsOf(month, filterLogs(null, VISITOR).getAllLogs());
+        return open().verifyExcelExport(month, null, VISITOR, visitorLogs);
+    }
+
+    private VisitorsLogPage verifyExcelExport(YearMonth month, String entryStatus, String type,
+                                              List<VisitorLog> expectedLogs) {
+        requireLogs(expectedLogs, month + " logs with entry status " + entryStatus + " and type " + type);
+        verifyExportedRows(ExcelReader.readRows(exportAndDownload(month, entryStatus, type, EXCEL)), expectedLogs,
+                type);
+        return this;
+    }
+
+    // The file separates the letters and digits of a plate and adds invisible direction marks to the Arabic one
+    private static String plainPlate(String plate) {
+        return plate.replaceAll("[\\s\\p{Cf}]", "");
+    }
+
+    // The table shows "HAH - 1515" and the file "1 5 1 5 H A H". The Arabic plate has the letters first in both
+    private static String toExportedRow(VisitorLog log) {
+        return String.join(" | ", plainPlate(log.plateArabic().replace(" - ", "")), log.number() + log.letters(),
+                log.dateTime().format(EXPORT_DATE_FORMAT), log.entryStatus());
+    }
+
+    // The file has no log ID, so complete rows are compared as sorted lists, which also finds repeated or missing
+    // rows among logs of the same vehicle and minute
+    private void verifyExportedRows(List<List<String>> rows, List<VisitorLog> expectedLogs, String type) {
+        Assertions.myAssertTrue(!rows.isEmpty() && rows.get(0).equals(EXPORT_COLUMNS),
+                "Incorrect export columns: " + rows);
+        List<List<String>> records = rows.subList(1, rows.size());
+        List<String> exported = records.stream().map(row -> String.join(" | ", plainPlate(row.get(0)),
+                plainPlate(row.get(1)), row.get(2), row.get(4))).sorted().toList();
+        List<String> expected = expectedLogs.stream().map(VisitorsLogPage::toExportedRow).sorted().toList();
+        Assertions.myAssertTrue(exported.equals(expected),
+                "Exported logs don't match the table. Expected " + expected + " but exported " + exported);
+        Assertions.myAssertTrue(type == null || records.stream().allMatch(row -> row.get(3).equalsIgnoreCase(type)),
+                "Export of type " + type + " has other types: " + records);
+    }
+
+    // Only checks that the file is a complete PDF. Reading its text needs a PDF library
+    @Step("Verify PDF export of a month")
+    public VisitorsLogPage verifyPdfExport(List<VisitorLog> allLogs) {
+        Path file = exportAndDownload(exportMonth(allLogs), null, null, PDF);
+        try {
+            String content = Files.readString(file, StandardCharsets.ISO_8859_1);
+            Assertions.myAssertTrue(content.startsWith("%PDF-") && content.stripTrailing().endsWith("%%EOF"),
+                    "The exported file is not a complete PDF: " + file);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
         return this;
     }
 }

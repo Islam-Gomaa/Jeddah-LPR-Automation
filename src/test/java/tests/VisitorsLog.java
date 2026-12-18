@@ -23,7 +23,7 @@ import utilities.ConfigReader;
 import utils.Assertions;
 
 // VL-08 and VL-11 only read the existing logs. VL-01 creates its own permit and sends two passages to Stage, whose
-// logs can't be deleted, so it must only run when that is intended
+// logs can't be deleted, so it must only run when that is intended. VL-20 adds exports to All Downloads
 public class VisitorsLog extends BaseTests {
 
     // The direction of a passage comes from its location. The type has to match it because the log details use it
@@ -190,4 +190,16 @@ public class VisitorsLog extends BaseTests {
                 .verifyVehicleLogs(savedPlate, List.of(entryLog, exitLog));
     }
 
+    @Test(priority = 4 , description = "VL-20: Export the logs of a month to Excel and PDF, with and without filters, "
+            + "follow the exports in All Downloads, and verify the downloaded files match the table")
+    public void exportVisitorsLog() {
+        List<VisitorLog> allLogs = visitorsLogPage.open().getAllLogs();
+
+        runAllChecks(List.of(
+                () -> visitorsLogPage.open().verifyExportDialog(),
+                () -> visitorsLogPage.open().verifyExcelExport(allLogs),
+                () -> visitorsLogPage.open().verifyExcelExportByEntryStatus(allLogs),
+                () -> visitorsLogPage.open().verifyExcelExportByType(allLogs),
+                () -> visitorsLogPage.open().verifyPdfExport(allLogs)));
+    }
 }
