@@ -1,5 +1,6 @@
 package pages;
 
+import api.SaudiPlate;
 import io.qameta.allure.Step;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -27,6 +28,7 @@ import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.WebDriverWait;
 import utilities.ConfigReader;
 import utils.Assertions;
+import utils.TextUtils;
 
 public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
 
@@ -49,6 +51,10 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
         LocalDateTime dateTime() {
             return LocalDateTime.parse(date, TABLE_DATE_FORMAT);
         }
+    }
+
+    // Saved data of a log that the table does not show
+    public record LogDetails(String permitId, String permitType, String permitPlate, String locationId) {
     }
 
     private record DateRange(LocalDateTime start, LocalDateTime end) {
@@ -80,6 +86,7 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
     private static final String UNKNOWN_PLATE = "ZZZ9999";
 
     private static final DateTimeFormatter TABLE_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter DETAILS_DATE_FORMAT = DateTimeFormatter.ofPattern("dd-MM-yyyy");
     private static final DateTimeFormatter FILTER_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final DateTimeFormatter PICKER_DAY_FORMAT =
             DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.ENGLISH);
@@ -186,6 +193,22 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
     private By counterCard(String title) {
         return By.xpath("//div[contains(@class,'card')][.//h3[normalize-space()='" + title + "']]");
     }
+
+    // Locators: Log details
+
+    private static final String DETAILS_DIALOG =
+            "//div[contains(@class,'v-dialog') and contains(@class,'v-overlay--active')]";
+
+    private By detailsTab(String entryStatus) {
+        return By.xpath(DETAILS_DIALOG + "//button[@value='" + entryStatus.toLowerCase(Locale.ENGLISH) + "']");
+    }
+
+    private By detailsField(String title) {
+        return By.xpath(DETAILS_DIALOG + "//div[contains(concat(' ',@class,' '),' info-section ')]"
+                + "[.//h4[normalize-space()='" + title + "']]//p");
+    }
+
+    private final By closeDetailsBtn = By.xpath(DETAILS_DIALOG + "//button[contains(@class,'close-btn-modal')]");
 
     // Table loading
 
@@ -482,6 +505,70 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
         return this;
     }
 
+    // Logs of a vehicle
+
+    // Search only finds logs that are linked to a permit
+    @Step("Search logs of vehicle: {plate}")
+    public VisitorsLogPage searchVehicle(SaudiPlate plate) {
+        return searchLogs(String.valueOf(plate.getPlateNumber()));
+    }
+
+    @Step("Get displayed logs of vehicle: {plate}")
+    public List<VisitorLog> getVehicleLogs(SaudiPlate plate) {
+        return select(getDisplayedLogs(), log ->
+                log.plateEnglish().replace(" ", "").equals(PermitsPage.tablePlateEnglish(plate)));
+    }
+
+    // Needs the vehicle to be searched first. The log may take a moment to be saved after the passage is sent
+    @Step("Wait for a new log of vehicle: {plate}")
+    public VisitorLog waitForNewLog(SaudiPlate plate, List<VisitorLog> previousLogs) {
+        Set<String> previousIds = ids(previousLogs);
+        List<VisitorLog> newLogs = new WebDriverWait(driver, Duration.ofSeconds(30), Duration.ofSeconds(2))
+                .withMessage("The passage has no log linked to the permit of " + plate
+                        + ". A passage that is not recognized as permitted is saved in Gates instead")
+                .until(d -> {
+                    List<VisitorLog> found = select(refreshTable().getVehicleLogs(plate),
+                            log -> !previousIds.contains(log.id()));
+                    return found.isEmpty() ? null : found;
+                });
+        Assertions.myAssertTrue(newLogs.size() == 1, "One passage should create one log but found: " + newLogs);
+        return newLogs.get(0);
+    }
+
+    // The permit of a log is not displayed, so it is read from the response that the page loads for its details
+    private static final String WATCH_DETAILS_SCRIPT =
+            "if (!window.logDetails) {"
+                    + " const open = XMLHttpRequest.prototype.open;"
+                    + " XMLHttpRequest.prototype.open = function (method, url) {"
+                    + "  const id = String(url).split('?')[0].match(/\\/visitor-logs\\/(\\d+)$/);"
+                    + "  if (id) this.addEventListener('load', () => {"
+                    + "   const body = typeof this.response === 'string' ? JSON.parse(this.response) : this.response;"
+                    + "   const log = body.data || {}, permit = log.visitor || {};"
+                    + "   window.logDetails[id[1]] = [permit.id, permit.type, permit.car?.plate?.en, log.location?.id]"
+                    + "    .map(value => String(value ?? ''));"
+                    + "  });"
+                    + "  return open.apply(this, arguments);"
+                    + " };"
+                    + "}"
+                    + "window.logDetails = {};";
+
+    @Step("Open log details: {id}")
+    public LogDetails openLogDetails(String id) {
+        js.executeScript(WATCH_DETAILS_SCRIPT);
+        click(logCell(id, PLATE_ENGLISH_COLUMN));
+        List<?> details = wait.withMessage("Details of log " + id + " did not load")
+                .until(d -> (List<?>) js.executeScript("return window.logDetails[arguments[0]];", id));
+        return new LogDetails((String) details.get(0), (String) details.get(1),
+                (String) details.get(2), (String) details.get(3));
+    }
+
+    @Step("Close log details")
+    public VisitorsLogPage closeLogDetails() {
+        clickInOverlay(closeDetailsBtn);
+        waitForDialogToClose();
+        return this;
+    }
+
     // Helpers: Comparing logs
 
     private static Set<String> ids(List<VisitorLog> logs) {
@@ -611,6 +698,54 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
         reloadPage().verifyColumns(remainingColumns);
         toggleColumn(DETECTION_STATUS_HEADER).verifyColumns(TABLE_COLUMNS);
         return this;
+    }
+
+    // Assertions and Validations: Vehicle entry and exit
+
+    @Step("Verify displayed logs of vehicle {plate} are: {expectedLogs}")
+    public VisitorsLogPage verifyVehicleLogs(SaudiPlate plate, List<VisitorLog> expectedLogs) {
+        List<VisitorLog> logs = getVehicleLogs(plate);
+        Assertions.myAssertTrue(logs.size() == expectedLogs.size() && logs.containsAll(expectedLogs),
+                "Expected only the logs " + expectedLogs + " but found: " + logs);
+        return this;
+    }
+
+    @Step("Verify entry log {log} of permit {permitId}")
+    public VisitorsLogPage verifyEntryLog(VisitorLog log, SaudiPlate plate, String permitId, String locationId,
+                                          String passageDate) {
+        return verifyPassageLog(log, ENTRY, plate, permitId, locationId, passageDate);
+    }
+
+    @Step("Verify exit log {log} of permit {permitId}")
+    public VisitorsLogPage verifyExitLog(VisitorLog log, SaudiPlate plate, String permitId, String locationId,
+                                         String passageDate) {
+        return verifyPassageLog(log, EXIT, plate, permitId, locationId, passageDate);
+    }
+
+    private VisitorsLogPage verifyPassageLog(VisitorLog log, String entryStatus, SaudiPlate plate, String permitId,
+                                             String locationId, String passageDate) {
+        String id = log.id();
+        Assertions.myAssertEquals(getLogRow(id), getEntryStatusInTable(id), entryStatus,
+                "Incorrect Entry Status of log " + id);
+        Assertions.myAssertEqualsIgnoreSpaces(getLogRow(id), getPlateEnglishInTable(id),
+                PermitsPage.tablePlateEnglish(plate), "Incorrect English plate of log " + id);
+        Assertions.myAssertEqualsIgnoreSpaces(getLogRow(id),
+                TextUtils.normalizeArabicNumbers(getPlateArabicInTable(id)),
+                PermitsPage.tablePlateArabic(plate), "Incorrect Arabic plate of log " + id);
+        Assertions.myAssertEquals(getLogRow(id), getDateInTable(id), passageDate + ":00",
+                "Incorrect date of log " + id);
+
+        LogDetails details = openLogDetails(id);
+        Assertions.myAssertTrue(details.equals(
+                        new LogDetails(permitId, VISITOR.toLowerCase(Locale.ENGLISH), plate.getPlateEn(), locationId)),
+                "Log " + id + " should be linked to permit " + permitId + " at location " + locationId
+                        + " but found: " + details);
+        Assertions.myAssertTrue(isDisplayed(detailsTab(entryStatus)),
+                "Details of log " + id + " are not shown as " + entryStatus);
+        String displayedDate = getText(detailsField(entryStatus + " Date"));
+        Assertions.myAssertTrue(displayedDate.equals(log.dateTime().format(DETAILS_DATE_FORMAT)),
+                "Incorrect date in the details of log " + id + ": " + displayedDate);
+        return closeLogDetails();
     }
 
     // Assertions and Validations: Search, Location and Filters

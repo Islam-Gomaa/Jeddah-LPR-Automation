@@ -1,21 +1,49 @@
 package tests;
 
+import static dataReader.ReadDataFromJson.dataModel;
+
+import api.LprApiClient;
+import api.SaudiPlate;
+import api.SaudiPlateGenerator;
 import base.BaseTests;
+import io.restassured.response.Response;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
+import pages.LocationsPage;
+import pages.PermitsPage;
+import pages.VisitorCarsPage;
 import pages.VisitorsLogPage;
 import pages.VisitorsLogPage.VisitorLog;
 import utilities.AuthHelper;
+import utilities.ConfigReader;
+import utils.Assertions;
 
-// These tests only read the existing logs. They never create, change, export or delete Stage records
+// VL-08 and VL-11 only read the existing logs. VL-01 creates its own permit and sends two passages to Stage, whose
+// logs can't be deleted, so it must only run when that is intended
 public class VisitorsLog extends BaseTests {
 
-    private VisitorsLogPage visitorsLogPage;
+    // The direction of a passage comes from its location. The type has to match it because the log details use it
+    private static final String ENTRY_TYPE = "1";
+    private static final String EXIT_TYPE = "2";
 
-    // Every test opens the page again and changes no records, so the browser can be shared
+    private final Path carImage = Path.of("src/test/resources/images/car.png");
+    private final Path plateImage = Path.of("src/test/resources/images/plate.png");
+
+    private final LprApiClient client = new LprApiClient();
+
+    private VisitorsLogPage visitorsLogPage;
+    private PermitsPage permitsPage;
+    private VisitorCarsPage visitorCarsPage;
+    private LocationsPage locationsPage;
+
+    // Logs of a sent passage stay on Stage and need their permit to be found
+    private boolean passageSent;
+
+    // Every test opens its pages again and only changes its own records, so the browser can be shared
     @Override
     protected boolean reuseBrowser() {
         return true;
@@ -29,6 +57,30 @@ public class VisitorsLog extends BaseTests {
             AuthHelper.login(driver);
         }
         visitorsLogPage = new VisitorsLogPage(driver);
+        permitsPage = new PermitsPage(driver);
+        visitorCarsPage = new VisitorCarsPage(driver);
+        locationsPage = new LocationsPage(driver);
+        passageSent = false;
+    }
+
+    // Returns the date sent with the passage
+    private String sendPassage(SaudiPlate plate, String locationId, String type) {
+        passageSent = true;
+        Response response = client.sendVehiclePassage(plate, locationId, type, carImage, plateImage,
+                ConfigReader.get("X_TOKEN"), ConfigReader.get("gatesEndPoint"));
+        System.out.println("Passage response: " + response.statusCode() + " " + response.asPrettyString());
+        Assertions.myAssertTrue(response.statusCode() == 200,
+                "Vehicle passage request failed: " + response.asPrettyString());
+        return client.getGeneratedDate();
+    }
+
+    // The permit goes first because deleting the car clears the plate of the permit
+    private void deleteUnusedVehicle(SaudiPlate plate) {
+        if (permitsPage.open().isPermitListed(plate)) {
+            permitsPage.deletePermit(plate);
+        }
+        visitorCarsPage.openAndDeleteCarIfListed(plate);
+        System.out.println("Cleanup deleted the unused permit and car: " + plate);
     }
 
     // Runs every check even if others fail, so a known defect never hides another one
@@ -82,6 +134,60 @@ public class VisitorsLog extends BaseTests {
                 () -> visitorsLogPage.open().verifyEntryStatusAlone(allLogs),
                 () -> visitorsLogPage.open().verifyTypeFilterMatchesCounters(),
                 () -> visitorsLogPage.open().verifyEmptyResult()));
+    }
+
+    @Test(priority = 3 , description = "VL-01: Create a visitor permit, send an entry and then an exit passage of its "
+            + "vehicle, and verify each one adds a log with the correct status, plate, date, location and permit")
+    public void logEntryAndExitOfPermittedVehicle() {
+        String entryLocation = ConfigReader.get("visitorEntryLocationId");
+        String exitLocation = ConfigReader.get("visitorExitLocationId");
+        // Checked before any record is created, because the direction of a passage comes from its location
+        locationsPage.open().verifyEntryLocation(entryLocation).verifyExitLocation(exitLocation);
+
+        SaudiPlate plate = SaudiPlateGenerator.generateRandomPlate();
+        System.out.println("Generated Plate: " + plate);
+        visitorCarsPage.open().verifyPlateIsUnused(plate);
+        permitsPage.open().verifyPlateIsUnused(plate);
+
+        try {
+            verifyEntryAndExit(plate, entryLocation, exitLocation);
+        } catch (RuntimeException | Error e) {
+            if (!passageSent) {
+                try {
+                    deleteUnusedVehicle(plate);
+                } catch (RuntimeException | Error cleanupFailure) {
+                    System.out.println("Cleanup failed: " + cleanupFailure.getMessage());
+                    e.addSuppressed(cleanupFailure);
+                }
+            }
+            throw e;
+        }
+    }
+
+    private void verifyEntryAndExit(SaudiPlate plate, String entryLocation, String exitLocation) {
+        permitsPage.open()
+                .createVisitorPermit(plate, dataModel().Permits)
+                .verifyPermitCreated(plate, dataModel().Permits.visitorType, dataModel().Permits);
+        String permitId = permitsPage.getPermitIdInTable(plate).trim();
+        SaudiPlate savedPlate = permitsPage.getSavedPlate(plate);
+        System.out.println("Created permit ID: " + permitId + ", saved plate: " + savedPlate);
+
+        visitorCarsPage.open().searchCar(savedPlate).verifyOnlyCarDisplayed(savedPlate);
+        visitorsLogPage.open().searchVehicle(savedPlate).verifyVehicleLogs(savedPlate, List.of());
+
+        String entryDate = sendPassage(savedPlate, entryLocation, ENTRY_TYPE);
+        VisitorLog entryLog = visitorsLogPage.waitForNewLog(savedPlate, List.of());
+        System.out.println("Entry log: " + entryLog);
+        visitorsLogPage.verifyEntryLog(entryLog, savedPlate, permitId, entryLocation, entryDate);
+
+        String exitDate = sendPassage(savedPlate, exitLocation, EXIT_TYPE);
+        VisitorLog exitLog = visitorsLogPage.waitForNewLog(savedPlate, List.of(entryLog));
+        System.out.println("Exit log: " + exitLog);
+        visitorsLogPage.verifyExitLog(exitLog, savedPlate, permitId, exitLocation, exitDate)
+                .verifyVehicleLogs(savedPlate, List.of(entryLog, exitLog));
+
+        visitorsLogPage.open().searchVehicle(savedPlate)
+                .verifyVehicleLogs(savedPlate, List.of(entryLog, exitLog));
     }
 
 }

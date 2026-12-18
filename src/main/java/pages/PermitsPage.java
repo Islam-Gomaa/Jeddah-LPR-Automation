@@ -565,6 +565,16 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return getText(permitCell(plate, 3));
     }
 
+    // Reads the saved plate back in the format of the API, e.g. "SEJ - 6423" in the table is "6423 SEJ" in the API
+    @Step("Get saved plate of permit: {plate}")
+    public SaudiPlate getSavedPlate(SaudiPlate plate) {
+        String[] english = getPlateEnglishInTable(plate).replaceAll("\\s", "").split("-");
+        String[] arabic = TextUtils.normalizeArabicNumbers(getPlateArabicInTable(plate))
+                .replaceAll("\\s", "").split("-");
+        return new SaudiPlate(Integer.parseInt(english[1]),
+                english[1] + " " + english[0], arabic[0] + " " + arabic[1]);
+    }
+
     @Step("Get driver in table")
     public String getDriverInTable(SaudiPlate plate) {
         return getText(permitCell(plate, 4));

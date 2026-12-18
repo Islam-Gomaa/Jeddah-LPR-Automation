@@ -282,6 +282,13 @@ public class BasePage<T extends BasePage<T>> extends ElementActions {
         return new VisitorCarsPage(driver);
     }
 
+    @Step("Open Locations Page")
+    public LocationsPage openLocations() {
+        click(settings);
+        click(locations);
+        return new LocationsPage(driver);
+    }
+
     @Step("Open Permits Page")
     public PermitsPage openPermits(){
         click(visits);
