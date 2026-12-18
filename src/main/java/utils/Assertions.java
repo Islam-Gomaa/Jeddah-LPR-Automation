@@ -11,6 +11,9 @@ public class Assertions {
 
   private static WebDriver driver;
 
+  // Can be shortened for faster runs, e.g. -Dhighlight.ms=100
+  private static final long HIGHLIGHT_MS = Long.getLong("highlight.ms", 1000);
+
   public static void setDriver(WebDriver webDriver) {
     driver = webDriver;
   }
@@ -28,7 +31,7 @@ public class Assertions {
               + "arguments[0].style.outlineOffset='2px';"
               + "arguments[0].style.boxShadow='0 0 12px #FFD700';",
           element);
-      Thread.sleep(1000);
+      Thread.sleep(HIGHLIGHT_MS);
 
       js.executeScript(
           "arguments[0].style.outline='';"
