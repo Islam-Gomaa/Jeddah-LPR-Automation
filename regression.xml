@@ -6,6 +6,12 @@
 <!--            <class name="tests.Scale"/>-->
 <!--            <class name="tests.Vehicles"/>-->
             <class name="tests.Permits"/>
+            <!-- VL-08 (searchAndFilterVisitorsLog) is left out until defects D1 to D5 are fixed -->
+            <class name="tests.VisitorsLog">
+                <methods>
+                    <include name="verifyVisitorsLogTableControls"/>
+                </methods>
+            </class>
 
         </classes>
     </test>

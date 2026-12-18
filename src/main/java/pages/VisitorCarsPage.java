@@ -3,8 +3,6 @@ package pages;
 import api.SaudiPlate;
 import api.SaudiPlateGenerator;
 import io.qameta.allure.Step;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -12,14 +10,11 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.openqa.selenium.*;
 import org.openqa.selenium.interactions.Actions;
@@ -41,11 +36,6 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
     public record Export(int id, String status) {
     }
 
-    private static final int MAX_ITEMS_PER_PAGE = 100;
-
-    private static final DateTimeFormatter DAY_ARIA_LABEL_FORMAT =
-            DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.ENGLISH);
-
     private static final DateTimeFormatter TABLE_DATE_FORMAT = DateTimeFormatter.ofPattern("dd-MM-yyyy");
     private static final DateTimeFormatter EXPORT_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final ZoneId EXPORT_ZONE = ZoneId.of("Asia/Riyadh");
@@ -64,30 +54,6 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
         this.js = (JavascriptExecutor) driver;
     }
 
-    // Menus and dialogs are covered by their backdrop while they open, so a covered click is tried again
-    private void clickInOverlay(By locator) {
-        new WebDriverWait(driver, Duration.ofSeconds(10))
-                .ignoring(ElementClickInterceptedException.class)
-                .until(d -> {
-                    d.findElement(locator).click();
-                    return true;
-                });
-    }
-
-    // The transparent backdrop of a menu or date picker blocks the page until its closing animation ends
-    private void waitForMenuToClose() {
-        wait.until(d -> Boolean.TRUE.equals(js.executeScript(
-                "return !document.querySelector('.v-overlay__scrim.bg-transparent');")));
-    }
-
-    // A closing dialog also stays above the page until its animation ends
-    private void waitForDialogToClose() {
-        wait.until(d -> Boolean.TRUE.equals(js.executeScript(
-                "return !document.querySelector('.v-overlay__scrim')"
-                        + " && ![...document.querySelectorAll('.v-dialog .v-overlay__content')]"
-                        + ".some(dialog => dialog.getClientRects().length);")));
-    }
-
     // Locators: Pop-ups
 
     private final By popupConfirmBtn = By.cssSelector(".swal2-confirm");
@@ -97,31 +63,6 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
     private final By popupText = By.cssSelector(".swal2-html-container");
 
     // Locators: Search, Filter and Toolbar
-
-    // The Status placeholder disappears once a value is selected, so it can't be used as a locator
-    private static final String STATUS_FILTER =
-            "//div[contains(@class,'v-field') and @role='combobox']"
-                    + "[not(ancestor::div[contains(@class,'v-data-table-footer')])]"
-                    + "[not(ancestor::div[contains(@class,'v-dialog')])]";
-
-    private final By statusFilter = By.xpath(STATUS_FILTER);
-
-    private final By clearStatusIcon =
-            By.xpath(STATUS_FILTER + "//div[contains(@class,'v-field__clearable')]/i");
-
-    private final By searchField = By.cssSelector("[class*='searching'] .v-field");
-
-    private final By searchInput = By.cssSelector("[class*='searching'] input[placeholder='Search']");
-
-    private final By clearSearchIcon = By.cssSelector("[class*='searching'] .v-field__clearable i");
-
-    private final By itemsPerPage =
-            By.xpath("//div[contains(@class,'v-data-table-footer')]//div[@role='combobox']");
-
-    private final By footerInfo = By.cssSelector(".v-data-table-footer__info");
-
-    private final By applyColumnsBtn =
-            By.xpath("//div[contains(@class,'v-overlay--active')]//button[normalize-space()='Apply']");
 
     // The toolbar buttons only have an icon, so they are located by their order
     private By toolbarBtn(int position) {
@@ -133,23 +74,6 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
     private final By showDeletedBtn = toolbarBtn(3);
     private final By exportBtn = toolbarBtn(4);
     private final By refreshBtn = toolbarBtn(5);
-
-    private By dropdownOption(String optionText) {
-        return By.xpath("//div[contains(@class,'v-menu') and contains(@class,'v-overlay--active')]"
-                + "//div[@role='option'][normalize-space()='" + optionText + "']");
-    }
-
-    private By columnCheckbox(String column) {
-        return By.xpath("//div[contains(@class,'v-overlay--active')]//label[normalize-space()='" + column + "']");
-    }
-
-    private By paginationBtn(String label) {
-        return By.xpath("//div[contains(@class,'v-data-table-footer')]//button[@aria-label='" + label + "']");
-    }
-
-    private By counter(String title) {
-        return By.xpath("//div[contains(@class,'card')][.//h3[normalize-space()='" + title + "']]//p");
-    }
 
     // Locators: Export
 
@@ -166,18 +90,9 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
     private final By previousYearBtn =
             By.cssSelector(".picker-container button[aria-label='Previous year']");
 
-    private final By confirmDateBtn = By.xpath(
-            "//div[contains(@class,'picker-actions')]//button[normalize-space()='Confirm']");
-
     private final By latestExportRow = By.xpath("(" + DIALOG + "//tbody/tr[td[2]])[1]");
 
     private final By closeDownloadsBtn = By.xpath(DIALOG + "//button[normalize-space()='Close']");
-
-    private By calendarDay(LocalDate date) {
-        return By.xpath("//div[contains(@class,'picker-container')]"
-                + "//button[contains(@class,'v-date-picker-month__day-btn')"
-                + " and contains(@aria-label, ', " + date.format(DAY_ARIA_LABEL_FORMAT) + "')]");
-    }
 
     private By exportDownloadBtn(int exportId) {
         return By.xpath(DIALOG + "//tbody/tr[td[2][normalize-space()='" + exportId + "']]/td[last()]//button");
@@ -200,70 +115,10 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
     }
 
     // Table loading
-    // A failed request leaves the same empty table as a search without results, so loading is confirmed
-    // by the responses of the list and counters requests and not only by what the table shows
 
-    private static final String CLEAR_REQUESTS_SCRIPT = "performance.clearResourceTimings();";
-
-    private static final String TABLE_STATE_SCRIPT =
-            "const last = path => performance.getEntriesByType('resource')"
-                    + ".filter(e => e.name.includes(path)).map(e => [e.name, e.responseStatus]).pop();"
-                    + "const footer = document.querySelector('.v-data-table-footer__info');"
-                    + "const range = footer && footer.innerText.match(/(\\d+)-(\\d+) of (\\d+)/);"
-                    + "const rows = document.querySelectorAll('.v-data-table tbody tr.v-data-table__tr').length;"
-                    + "return {list: last('/visitor-cars?'), counters: last('/visitor-cars/cards?'),"
-                    + " rendered: !!range && !document.querySelector('.v-data-table-rows-loading')"
-                    + " && rows === (range[3] === '0' ? 0 : range[2] - range[1] + 1)};";
-
-    private static String queryParameter(String url, String name) {
-        for (String parameter : url.substring(url.indexOf('?') + 1).split("&")) {
-            if (parameter.startsWith(name + "=")) {
-                return URLDecoder.decode(parameter.substring(name.length() + 1), StandardCharsets.UTF_8);
-            }
-        }
-        return "";
-    }
-
-    private static boolean isSuccessful(Object response, Predicate<String> expectedRequest) {
-        if (response == null) {
-            return false;
-        }
-        String url = (String) ((List<?>) response).get(0);
-        long status = ((Number) ((List<?>) response).get(1)).longValue();
-        if (!expectedRequest.test(url)) {
-            return false;
-        }
-        if (status != 200) {
-            throw new IllegalStateException("Visitor Cars request failed with status " + status + ": " + url);
-        }
-        return true;
-    }
-
-    private VisitorCarsPage waitForTable(Predicate<String> expectedRequest) {
-        return waitForTable(expectedRequest, true);
-    }
-
-    private VisitorCarsPage waitForTable(Predicate<String> expectedRequest, boolean listIsReloaded) {
-        new WebDriverWait(driver, Duration.ofSeconds(20))
-                .withMessage(() -> "Visitor Cars table did not load: " + js.executeScript(TABLE_STATE_SCRIPT))
-                .until(d -> {
-                    Map<?, ?> state = (Map<?, ?>) js.executeScript(TABLE_STATE_SCRIPT);
-                    return (!listIsReloaded || isSuccessful(state.get("list"), expectedRequest))
-                            && isSuccessful(state.get("counters"), expectedRequest)
-                            && Boolean.TRUE.equals(state.get("rendered"));
-                });
-        return this;
-    }
-
-    private VisitorCarsPage loadTable(Runnable action, Predicate<String> expectedRequest) {
-        js.executeScript(CLEAR_REQUESTS_SCRIPT);
-        action.run();
-        return waitForTable(expectedRequest);
-    }
-
-    @Step("Wait for Visitor Cars table to load")
-    public VisitorCarsPage waitForTableToLoad() {
-        return waitForTable(url -> true);
+    @Override
+    protected String tableApi() {
+        return "/visitor-cars";
     }
 
     // Search and Filter
@@ -273,73 +128,40 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
         return loadTable(() -> searchInputs(text), url -> queryParameter(url, "search").equals(text));
     }
 
-    // The clear icons are only shown while the field is hovered
-    private void clickClearIcon(By field, By icon) {
-        new Actions(driver).moveToElement(driver.findElement(field)).perform();
-        wait.until(ExpectedConditions.elementToBeClickable(icon)).click();
-    }
-
-    @Step("Clear search")
-    public VisitorCarsPage clearSearch() {
-        return loadTable(() -> clickClearIcon(searchField, clearSearchIcon),
-                url -> queryParameter(url, "search").isEmpty());
-    }
-
-    @Step("Get search text")
-    public String getSearchText() {
-        return driver.findElement(searchInput).getDomProperty("value");
-    }
-
     @Step("Filter by status: {status}")
     public VisitorCarsPage filterByStatus(String status) {
         return loadTable(() -> {
-            click(statusFilter);
-            clickInOverlay(dropdownOption(status));
+            click(dropdownFilter);
+            clickInOverlay(menuOption(status));
             waitForMenuToClose();
         }, url -> !queryParameter(url, "status").isEmpty());
     }
 
     @Step("Clear status filter")
     public VisitorCarsPage clearStatusFilter() {
-        return loadTable(() -> clickClearIcon(statusFilter, clearStatusIcon),
+        return loadTable(() -> clickClearIcon(dropdownFilter, clearDropdownFilterIcon),
                 url -> queryParameter(url, "status").isEmpty());
     }
 
     @Step("Get selected status filter")
     public String getSelectedStatusFilter() {
-        return driver.findElement(statusFilter).getText().trim();
+        return driver.findElement(dropdownFilter).getText().trim();
     }
 
     // Table
 
     @Step("Get displayed cars")
     public List<VisitorCar> getDisplayedCars() {
-        List<?> rows = (List<?>) js.executeScript(
-                "return [...document.querySelectorAll('.v-data-table tbody tr.v-data-table__tr')]"
-                        + ".map(r => [...r.children].map(c => c.innerText.replace(/\\s+/g, ' ').trim()));");
-        List<VisitorCar> cars = new ArrayList<>();
-        for (Object row : rows) {
-            List<?> cells = (List<?>) row;
-            cars.add(new VisitorCar((String) cells.get(0), (String) cells.get(1),
-                    (String) cells.get(2), (String) cells.get(3)));
-        }
-        return cars;
+        return toCars(getDisplayedRows());
     }
 
     @Step("Get cars of all pages")
     public List<VisitorCar> getAllCars() {
-        if (!getItemsPerPage().equals(String.valueOf(MAX_ITEMS_PER_PAGE))) {
-            setItemsPerPage(MAX_ITEMS_PER_PAGE);
-        }
-        List<VisitorCar> cars = new ArrayList<>(getDisplayedCars());
-        while (isPaginationEnabled("Next page")) {
-            goToPage("Next page");
-            cars.addAll(getDisplayedCars());
-        }
-        if (isPaginationEnabled("First page")) {
-            goToPage("First page");
-        }
-        return cars;
+        return toCars(getAllRows());
+    }
+
+    private static List<VisitorCar> toCars(List<List<String>> rows) {
+        return rows.stream().map(row -> new VisitorCar(row.get(0), row.get(1), row.get(2), row.get(3))).toList();
     }
 
     // Plate as the table shows it, e.g. "SEJ - 6423"
@@ -352,12 +174,6 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
         return wait.until(ExpectedConditions.visibilityOfElementLocated(By.xpath(carRow(plate))));
     }
 
-    @Step("Get table columns")
-    public List<String> getColumns() {
-        return driver.findElements(By.cssSelector(".v-data-table thead th")).stream()
-                .map(header -> header.getText().trim()).toList();
-    }
-
     @Step("Get counters")
     public Counters getCounters() {
         return new Counters(Integer.parseInt(getText(counter("Total vehicles")).trim()),
@@ -366,36 +182,6 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
     }
 
     // Pagination and Toolbar
-
-    // Range and total under the table, e.g. "1-10 of 64"
-    @Step("Get footer info")
-    public String getFooterInfo() {
-        return driver.findElement(footerInfo).getText().trim();
-    }
-
-    @Step("Get items per page")
-    public String getItemsPerPage() {
-        return driver.findElement(itemsPerPage).getText().trim();
-    }
-
-    @Step("Set items per page: {count}")
-    public VisitorCarsPage setItemsPerPage(int count) {
-        return loadTable(() -> {
-            click(itemsPerPage);
-            clickInOverlay(dropdownOption(String.valueOf(count)));
-            waitForMenuToClose();
-        }, url -> queryParameter(url, "pageSize").equals(String.valueOf(count)));
-    }
-
-    @Step("Check pagination button is enabled: {label}")
-    public boolean isPaginationEnabled(String label) {
-        return driver.findElement(paginationBtn(label)).isEnabled();
-    }
-
-    @Step("Go to page: {label}")
-    public VisitorCarsPage goToPage(String label) {
-        return loadTable(() -> click(paginationBtn(label)), url -> true);
-    }
 
     @Step("Refresh table")
     public VisitorCarsPage refreshTable() {
@@ -441,7 +227,7 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
 
     // The page updates the row itself and only requests the counters again
     private VisitorCarsPage confirmStatusChange(String successMessage) {
-        js.executeScript(CLEAR_REQUESTS_SCRIPT);
+        clearRequests();
         confirmPopup(successMessage);
         return waitForTable(url -> true, false);
     }
@@ -485,7 +271,7 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
         for (int i = 1; i <= yearsBack; i++) {
             goToPreviousYear(from.getYear() + yearsBack - i);
         }
-        WebElement day = wait.until(ExpectedConditions.presenceOfElementLocated(calendarDay(from)));
+        WebElement day = wait.until(ExpectedConditions.presenceOfElementLocated(pickerDay(from)));
         js.executeScript("arguments[0].click();", day);
         clickInOverlay(confirmDateBtn);
         wait.until(ExpectedConditions.domPropertyToBe(startDate, "value", from.toString()));
@@ -493,7 +279,7 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
 
         if (status != null) {
             click(exportStatus);
-            clickInOverlay(dropdownOption(status));
+            clickInOverlay(menuOption(status));
             waitForMenuToClose();
         }
         click(excelOption);
@@ -773,38 +559,13 @@ public class VisitorCarsPage extends BasePage<VisitorCarsPage> {
         }
     }
 
-    @Step("Verify footer shows {first}-{last} of {total}")
-    public VisitorCarsPage verifyFooter(int first, int last, int total) {
-        String footer = getFooterInfo();
-        Assertions.myAssertTrue(footer.equals(first + "-" + last + " of " + total),
-                "Expected " + first + "-" + last + " of " + total + " but found: " + footer);
-        return this;
-    }
-
     private void verifyDisplayedCars(List<VisitorCar> expectedCars, String message) {
         Assertions.myAssertTrue(getDisplayedCars().equals(expectedCars), message);
     }
 
-    // Needs the first page without a search or filter, and returns to it
     @Step("Verify pagination")
     public VisitorCarsPage verifyPagination() {
-        int total = getCounters().total();
-        int lastPageStart = (total - 1) / 10 * 10 + 1;
-        Assertions.myAssertTrue(total > 20, "Pagination needs at least 3 pages of cars, found: " + total);
-
-        List<VisitorCar> firstPage = getDisplayedCars();
-        verifyFooter(1, 10, total);
-        Assertions.myAssertFalse(isPaginationEnabled("Previous page") || isPaginationEnabled("First page"),
-                "Back buttons are enabled on the first page");
-        goToPage("Next page").verifyFooter(11, 20, total);
-        Assertions.myAssertTrue(getDisplayedCars().stream().noneMatch(firstPage::contains),
-                "Second page repeats cars of the first page");
-        goToPage("Previous page").verifyDisplayedCars(firstPage, "Previous page does not return to the first page");
-        goToPage("Last page").verifyFooter(lastPageStart, total, total);
-        Assertions.myAssertFalse(isPaginationEnabled("Next page") || isPaginationEnabled("Last page"),
-                "Forward buttons are enabled on the last page");
-        goToPage("First page").verifyDisplayedCars(firstPage, "First page button does not return to the first page");
-        return this;
+        return verifyPagination(getCounters().total());
     }
 
     @Step("Verify items per page")
