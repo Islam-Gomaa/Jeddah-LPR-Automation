@@ -64,6 +64,10 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
     public record LogDetails(String permitId, String permitType, String permitPlate, String locationId) {
     }
 
+    // The complete list and the cards at the same moment
+    public record Snapshot(List<VisitorLog> logs, Map<String, Integer> counters) {
+    }
+
     private record DateRange(LocalDateTime start, LocalDateTime end) {
         boolean contains(VisitorLog log) {
             return !log.dateTime().isBefore(start) && !log.dateTime().isAfter(end);
@@ -74,6 +78,9 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
     private static final String EXIT = "Exit";
     private static final String EMPLOYEE = "Employee";
     private static final String VISITOR = "Visitor";
+
+    private static final String STATUS_FIELD = "Set Status";
+    private static final String NOTES_FIELD = "Notes";
 
     private static final String INSIDE_COUNTER = "Inside car count";
     private static final String EXIT_COUNTER = "Exit car count";
@@ -535,6 +542,19 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
         return counters;
     }
 
+    private Map<String, Integer> getCounterValues() {
+        Map<String, Integer> values = new LinkedHashMap<>();
+        getCounters().forEach((title, value) -> values.put(title, Integer.parseInt(value)));
+        return values;
+    }
+
+    @Step("Open the page and read every log and counter")
+    public Snapshot openAndReadSnapshot() {
+        open();
+        Map<String, Integer> counters = getCounterValues();
+        return new Snapshot(getAllLogs(), counters);
+    }
+
     @Step("Get log row: {id}")
     public WebElement getLogRow(String id) {
         return wait.until(ExpectedConditions.visibilityOfElementLocated(By.xpath(logRow(id))));
@@ -579,6 +599,20 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
         return this;
     }
 
+    // Detection status
+
+    // The message is checked because the form closes even if the status is not saved
+    @Step("Change Detection Status of log {id} to {status}")
+    public VisitorsLogPage changeDetectionStatus(String id, String status, String notes) {
+        clickChangeStatusBtn(id);
+        selectFromDropdown(STATUS_FIELD, status);
+        typeText(textField(NOTES_FIELD), notes);
+        clickSaveButton();
+        waitForSuccessMessage("Status updated successfully");
+        waitForDialogToClose();
+        return this;
+    }
+
     // Logs of a vehicle
 
     // Search only finds logs that are linked to a permit
@@ -609,31 +643,12 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
         return newLogs.get(0);
     }
 
-    // The permit of a log is not displayed, so it is read from the response that the page loads for its details
-    private static final String WATCH_DETAILS_SCRIPT =
-            "if (!window.logDetails) {"
-                    + " const open = XMLHttpRequest.prototype.open;"
-                    + " XMLHttpRequest.prototype.open = function (method, url) {"
-                    + "  const id = String(url).split('?')[0].match(/\\/visitor-logs\\/(\\d+)$/);"
-                    + "  if (id) this.addEventListener('load', () => {"
-                    + "   const body = typeof this.response === 'string' ? JSON.parse(this.response) : this.response;"
-                    + "   const log = body.data || {}, permit = log.visitor || {};"
-                    + "   window.logDetails[id[1]] = [permit.id, permit.type, permit.car?.plate?.en, log.location?.id]"
-                    + "    .map(value => String(value ?? ''));"
-                    + "  });"
-                    + "  return open.apply(this, arguments);"
-                    + " };"
-                    + "}"
-                    + "window.logDetails = {};";
-
+    // The permit of a log is not displayed
     @Step("Open log details: {id}")
     public LogDetails openLogDetails(String id) {
-        js.executeScript(WATCH_DETAILS_SCRIPT);
-        click(logCell(id, PLATE_ENGLISH_COLUMN));
-        List<?> details = wait.withMessage("Details of log " + id + " did not load")
-                .until(d -> (List<?>) js.executeScript("return window.logDetails[arguments[0]];", id));
-        return new LogDetails((String) details.get(0), (String) details.get(1),
-                (String) details.get(2), (String) details.get(3));
+        Map<?, ?> log = readResponse("/visitor-logs/" + id, () -> click(logCell(id, PLATE_ENGLISH_COLUMN)));
+        return new LogDetails(readValue(log, "visitor", "id"), readValue(log, "visitor", "type"),
+                readValue(log, "visitor", "car", "plate", "en"), readValue(log, "location", "id"));
     }
 
     @Step("Close log details")
@@ -820,6 +835,125 @@ public class VisitorsLogPage extends BasePage<VisitorsLogPage> {
         Assertions.myAssertTrue(displayedDate.equals(log.dateTime().format(DETAILS_DATE_FORMAT)),
                 "Incorrect date in the details of log " + id + ": " + displayedDate);
         return closeLogDetails();
+    }
+
+    // Assertions and Validations: Detection status
+
+    // The form is closed without being saved
+    @Step("Verify status and notes are required: {id}")
+    public VisitorsLogPage verifyStatusFormValidation(String id, String status) {
+        clickChangeStatusBtn(id);
+        clickSaveButton();
+        verifyFieldIsRequired(STATUS_FIELD);
+        verifyFieldIsRequired(NOTES_FIELD);
+
+        selectFromDropdown(STATUS_FIELD, status);
+        typeText(textField(NOTES_FIELD), "   ");
+        clickSaveButton();
+        verifyFieldIsRequired(NOTES_FIELD);
+        closeDialog();
+        return this;
+    }
+
+    // Saved notes are not shown anywhere in Visitors Log, so they can't be verified
+    @Step("Change the Detection Status to {status} and verify nothing else changes: {plate}")
+    public VisitorsLogPage verifyDetectionStatusChange(VisitorLog log, SaudiPlate plate, String status, String notes) {
+        Assertions.myAssertFalse(log.detectionStatus().equals(status), "The log already has the new status: " + log);
+        LogDetails details = openLogDetails(log.id());
+        closeLogDetails();
+        VisitorLog changedLog = new VisitorLog(log.id(), log.date(), log.plateEnglish(), log.plateArabic(), status,
+                log.entryStatus());
+
+        changeDetectionStatus(log.id(), status, notes).verifyVehicleLogs(plate, List.of(changedLog));
+        open().searchVehicle(plate).verifyVehicleLogs(plate, List.of(changedLog));
+        LogDetails savedDetails = openLogDetails(log.id());
+        Assertions.myAssertTrue(savedDetails.equals(details),
+                "Changing the status changed the log from " + details + " to " + savedDetails);
+        return closeLogDetails();
+    }
+
+    // Assertions and Validations: Counters
+    // It is not confirmed whether Inside counts every entry or only the vehicles that are still inside. Both give the
+    // same value for the first entry of a vehicle, so Inside is only checked there and is printed in the other cases
+
+    private static int count(List<VisitorLog> logs, String entryStatus) {
+        return select(logs, log -> log.entryStatus().equals(entryStatus)).size();
+    }
+
+    // Needs the vehicle to be searched first, because the cards follow the search
+    @Step("Verify the counters of {permitType} vehicle: {plate}")
+    private void verifyVehicleCounters(SaudiPlate plate, String permitType) {
+        List<VisitorLog> logs = getVehicleLogs(plate);
+        int entries = count(logs, ENTRY);
+        Map<String, Integer> expected = new LinkedHashMap<>(Map.of(EXIT_COUNTER, count(logs, EXIT),
+                EMPLOYEE_COUNTER, permitType.equals(EMPLOYEE) ? entries : 0,
+                VISITOR_COUNTER, permitType.equals(VISITOR) ? entries : 0));
+        Map<String, Integer> counters = getCounterValues();
+        if (logs.size() == 1 && entries == 1) {
+            expected.put(INSIDE_COUNTER, 1);
+        } else {
+            System.out.println("Not checked: Inside is " + counters.remove(INSIDE_COUNTER) + " for " + logs);
+        }
+        Assertions.myAssertTrue(counters.equals(expected),
+                "Counters of " + plate + " should be " + expected + " but are " + counters);
+    }
+
+    // Other users can add logs at the same time. Their type is unknown, so it only widens the expected change of the
+    // Employee and Visitor counters. Without other logs every expected change is exact
+    private static void verifyCounterChange(Snapshot before, Snapshot after, VisitorLog newLog, String permitType) {
+        Set<String> previousIds = ids(before.logs());
+        List<VisitorLog> addedLogs = select(after.logs(), log -> !previousIds.contains(log.id()));
+        Assertions.myAssertTrue(addedLogs.contains(newLog), newLog + " is missing from the complete list");
+
+        int entries = count(after.logs(), ENTRY);
+        Map<String, Integer> counters = after.counters();
+        Assertions.myAssertTrue(counters.get(EXIT_COUNTER) == count(after.logs(), EXIT)
+                        && counters.get(EMPLOYEE_COUNTER) + counters.get(VISITOR_COUNTER) == entries,
+                "Counters don't match the " + entries + " entries and " + count(after.logs(), EXIT)
+                        + " exits of the list: " + counters);
+
+        int newEntry = newLog.entryStatus().equals(ENTRY) ? 1 : 0;
+        int otherEntries = count(addedLogs, ENTRY) - newEntry;
+        int otherExits = addedLogs.size() - 1 - otherEntries;
+        int insideChange = counters.get(INSIDE_COUNTER) - before.counters().get(INSIDE_COUNTER);
+        if (newEntry == 1) {
+            Assertions.myAssertTrue(insideChange >= 1 - otherExits && insideChange <= 1 + otherEntries,
+                    INSIDE_COUNTER + " should change by 1 after " + newLog + " but changed by " + insideChange);
+        } else {
+            System.out.println("Not checked: Inside changed by " + insideChange + " after " + newLog);
+        }
+        for (Map.Entry<String, String> type
+                : Map.of(EMPLOYEE, EMPLOYEE_COUNTER, VISITOR, VISITOR_COUNTER).entrySet()) {
+            int expected = type.getKey().equals(permitType) ? newEntry : 0;
+            int change = counters.get(type.getValue()) - before.counters().get(type.getValue());
+            Assertions.myAssertTrue(change >= expected && change <= expected + otherEntries,
+                    type.getValue() + " should change by " + expected + " after " + newLog + " but changed by "
+                            + change + " with " + otherEntries + " entries of other vehicles");
+        }
+    }
+
+    @Step("Verify the entry of {permitType} vehicle is counted: {plate}")
+    public Snapshot verifyEntryCounted(Snapshot before, SaudiPlate plate, String permitType) {
+        return verifyPassageCounted(before, plate, ENTRY, permitType);
+    }
+
+    @Step("Verify the exit of {permitType} vehicle is counted: {plate}")
+    public Snapshot verifyExitCounted(Snapshot before, SaudiPlate plate, String permitType) {
+        return verifyPassageCounted(before, plate, EXIT, permitType);
+    }
+
+    // Returns the new values to compare the next passage with
+    private Snapshot verifyPassageCounted(Snapshot before, SaudiPlate plate, String entryStatus, String permitType) {
+        VisitorLog newLog = open().searchLogs(plate.getPlateEn()).waitForNewLog(plate, before.logs());
+        System.out.println(permitType + " log: " + newLog);
+        Assertions.myAssertTrue(newLog.entryStatus().equals(entryStatus),
+                "Expected an " + entryStatus + " log but found " + newLog);
+        verifyVehicleCounters(plate, permitType);
+
+        Snapshot after = openAndReadSnapshot();
+        System.out.println("Counters: " + before.counters() + " -> " + after.counters());
+        verifyCounterChange(before, after, newLog, permitType);
+        return after;
     }
 
     // Assertions and Validations: Search, Location and Filters

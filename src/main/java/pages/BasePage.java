@@ -60,6 +60,7 @@ public class BasePage<T extends BasePage<T>> extends ElementActions {
     private final By visitorsLog = By.xpath("//span[normalize-space()='Visitors Log']");
     private final By settings = By.xpath("//span[normalize-space()='Settings']");
     private final By locations = By.xpath("//span[normalize-space()='Locations']");
+    private final By complaints = By.xpath("//span[normalize-space()='Complaints']");
     private final By vehicleTypes =  By.xpath("//span[normalize-space()='Vehicle Types']");
     private final By drivers =  By.xpath("//span[normalize-space()='D']");
     private final By contractors =  By.xpath("//span[normalize-space()='Contacts']");
@@ -284,6 +285,12 @@ public class BasePage<T extends BasePage<T>> extends ElementActions {
         return new VisitorCarsPage(driver);
     }
 
+    @Step("Open Complaints Page")
+    public ComplaintsPage openComplaints() {
+        click(complaints);
+        return new ComplaintsPage(driver);
+    }
+
     @Step("Open Locations Page")
     public LocationsPage openLocations() {
         click(settings);
@@ -492,10 +499,124 @@ public class BasePage<T extends BasePage<T>> extends ElementActions {
                         + ".some(dialog => dialog.getClientRects().length);")));
     }
 
-    // The clear icons are only shown while the field is hovered
+    // The clear icons are only shown while the field is hovered. The field forgets the hover if it is drawn again, so
+    // the mouse moves over it until the icon is shown
     protected void clickClearIcon(By field, By icon) {
-        new Actions(driver).moveToElement(driver.findElement(field)).perform();
-        new WebDriverWait(driver, Duration.ofSeconds(10)).until(ExpectedConditions.elementToBeClickable(icon)).click();
+        new WebDriverWait(driver, Duration.ofSeconds(10)).ignoring(StaleElementReferenceException.class)
+                .withMessage("The clear icon is not shown: " + icon).until(d -> {
+                    new Actions(d).moveToElement(d.findElement(field), 2, 0).moveToElement(d.findElement(field))
+                            .perform();
+                    return ExpectedConditions.elementToBeClickable(icon).apply(d);
+                }).click();
+    }
+
+    // Shared forms
+
+    private final By closeDialogBtn = By.xpath(EXPORT_DIALOG + "//button[normalize-space()='Close']");
+
+    @Step("Close dialog")
+    protected void closeDialog() {
+        clickInOverlay(closeDialogBtn);
+        waitForDialogToClose();
+    }
+
+    // Column that wraps a form field (label, input and validation message)
+    protected static String fieldColumn(String fieldLabel) {
+        return "//div[contains(@class,'v-dialog')]"
+                + "//div[contains(@class,'field-label') and normalize-space()='" + fieldLabel + "']"
+                + "/ancestor::div[contains(@class,'v-col')][1]";
+    }
+
+    protected By textField(String fieldLabel) {
+        return By.xpath("(" + fieldColumn(fieldLabel) + "//*[self::input or self::textarea])[1]");
+    }
+
+    protected By selectField(String fieldLabel) {
+        return By.xpath(fieldColumn(fieldLabel) + "//div[@role='combobox']");
+    }
+
+    protected By selectedValue(String fieldLabel) {
+        return By.xpath(fieldColumn(fieldLabel) + "//*[contains(@class,'v-select__selection-text')]");
+    }
+
+    protected By validationMessage(String fieldLabel) {
+        return By.xpath(fieldColumn(fieldLabel) + "//div[contains(@class,'v-messages__message')]");
+    }
+
+    protected By dropdownOption(String optionText) {
+        return By.xpath(
+                "//div[contains(@class,'v-overlay--active')]"
+                        + "//div[@role='option'][normalize-space()='" + optionText + "']");
+    }
+
+    protected T selectFromDropdown(String fieldLabel, String option) {
+        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+        click(selectField(fieldLabel));
+        wait.until(ExpectedConditions.elementToBeClickable(dropdownOption(option))).click();
+        wait.until(ExpectedConditions.textToBe(selectedValue(fieldLabel), option));
+        return self();
+    }
+
+    protected void typeText(By locator, String text) {
+        WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+        WebElement input = wait.until(ExpectedConditions.elementToBeClickable(locator));
+
+        // clear() is not used: the Edit form restores the saved value once the input is focused again
+        String current = input.getDomProperty("value");
+        if (current != null && !current.isEmpty()) {
+            input.sendKeys(Keys.END);
+            for (int i = 0; i < current.length(); i++) {
+                input.sendKeys(Keys.BACK_SPACE);
+            }
+        }
+        input.sendKeys(text);
+        wait.until(ExpectedConditions.domPropertyToBe(input, "value", text));
+    }
+
+    @Step("Verify validation message of {fieldLabel}: {expectedMessage}")
+    protected T verifyValidationMessage(String fieldLabel, String expectedMessage) {
+        new WebDriverWait(driver, Duration.ofSeconds(10))
+                .withMessage(fieldLabel + " does not show: " + expectedMessage)
+                .until(ExpectedConditions.textToBe(validationMessage(fieldLabel), expectedMessage));
+        return self();
+    }
+
+    protected T verifyFieldIsRequired(String fieldLabel) {
+        return verifyValidationMessage(fieldLabel, "This field is required");
+    }
+
+    // Shared pages: Saved data that is not displayed
+    // It is read from the response that the page itself loads, so no request is added
+
+    private static final String WATCH_RESPONSES_SCRIPT =
+            "if (!window.watchedResponses) {"
+                    + " const open = XMLHttpRequest.prototype.open;"
+                    + " XMLHttpRequest.prototype.open = function (method, url) {"
+                    + "  const path = String(url).split('?')[0];"
+                    + "  this.addEventListener('load', () => {"
+                    + "   if (!/\\/\\d+$/.test(path)) return;"
+                    + "   const body = typeof this.response === 'string' ? JSON.parse(this.response) : this.response;"
+                    + "   window.watchedResponses[path.split('/api')[1]] = body.data;"
+                    + "  });"
+                    + "  return open.apply(this, arguments);"
+                    + " };"
+                    + "}"
+                    + "window.watchedResponses = {};";
+
+    protected Map<?, ?> readResponse(String path, Runnable action) {
+        js.executeScript(WATCH_RESPONSES_SCRIPT);
+        action.run();
+        return new WebDriverWait(driver, Duration.ofSeconds(10)).withMessage("The page did not load " + path)
+                .until(d -> (Map<?, ?>) js.executeScript("return window.watchedResponses[arguments[0]];", path));
+    }
+
+    // Returns an empty text if any part of the path is missing
+    protected static String readValue(Map<?, ?> data, String... path) {
+        Object value = data;
+        for (String key : path) {
+            value = value instanceof Map<?, ?> map ? map.get(key) : null;
+        }
+        return value == null ? "" : String.valueOf(value);
     }
 
     // Shared list pages: Export
@@ -513,8 +634,6 @@ public class BasePage<T extends BasePage<T>> extends ElementActions {
 
     private final By latestExportRow = By.xpath("(" + EXPORT_DIALOG + "//tbody/tr[td[2]])[1]");
 
-    private final By closeDownloadsBtn = By.xpath(EXPORT_DIALOG + "//button[normalize-space()='Close']");
-
     private By exportFileType(String fileType) {
         return By.xpath(EXPORT_DIALOG + "//label[normalize-space()='" + fileType + "']");
     }
@@ -529,8 +648,7 @@ public class BasePage<T extends BasePage<T>> extends ElementActions {
     }
 
     protected void closeAllDownloads() {
-        clickInOverlay(closeDownloadsBtn);
-        waitForDialogToClose();
+        closeDialog();
     }
 
     // Needs the Export dialog to be open and filled

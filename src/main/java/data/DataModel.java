@@ -7,4 +7,6 @@ public class DataModel {
     public Scale Scale;
     public Vehicles Vehicles;
     public Permits Permits;
+    public VisitorsLog VisitorsLog;
+    public Complaints Complaints;
 }

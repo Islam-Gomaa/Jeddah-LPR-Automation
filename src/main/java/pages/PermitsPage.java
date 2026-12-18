@@ -87,31 +87,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
     private final By closeFormBtn =
             By.xpath("//div[contains(@class,'v-dialog')]//button[normalize-space()='Close']");
 
-    // Column that wraps a form field (label, input and validation message)
-    private String fieldColumn(String fieldLabel) {
-        return "//div[contains(@class,'v-dialog')]"
-                + "//div[contains(@class,'field-label') and normalize-space()='" + fieldLabel + "']"
-                + "/ancestor::div[contains(@class,'v-col')][1]";
-    }
-
-    private By selectField(String fieldLabel) {
-        return By.xpath(fieldColumn(fieldLabel) + "//div[@role='combobox']");
-    }
-
-    private By selectedValue(String fieldLabel) {
-        return By.xpath(fieldColumn(fieldLabel) + "//*[contains(@class,'v-select__selection-text')]");
-    }
-
-    private By validationMessage(String fieldLabel) {
-        return By.xpath(fieldColumn(fieldLabel) + "//div[contains(@class,'v-messages__message')]");
-    }
-
-    private By dropdownOption(String optionText) {
-        return By.xpath(
-                "//div[contains(@class,'v-overlay--active')]"
-                        + "//div[@role='option'][normalize-space()='" + optionText + "']");
-    }
-
     // group 1 = Arabic plate, group 2 = English plate
     private By getPlateInput(String inputMode, int character, int group) {
         return By.xpath(
@@ -287,13 +262,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return this;
     }
 
-    private PermitsPage selectFromDropdown(String fieldLabel, String option) {
-        click(selectField(fieldLabel));
-        wait.until(ExpectedConditions.elementToBeClickable(dropdownOption(option))).click();
-        wait.until(ExpectedConditions.textToBe(selectedValue(fieldLabel), option));
-        return this;
-    }
-
     @Step("Select Permit Type: {type}")
     public PermitsPage selectPermitType(String type) {
         return selectFromDropdown(TYPE_FIELD, type);
@@ -302,21 +270,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
     @Step("Select Project: {projectName}")
     public PermitsPage selectProject(String projectName) {
         return selectFromDropdown(PROJECT_FIELD, projectName);
-    }
-
-    private void typeText(By locator, String text) {
-        WebElement input = wait.until(ExpectedConditions.elementToBeClickable(locator));
-
-        // clear() is not used: the Edit form restores the saved value once the input is focused again
-        String current = input.getDomProperty("value");
-        if (current != null && !current.isEmpty()) {
-            input.sendKeys(Keys.END);
-            for (int i = 0; i < current.length(); i++) {
-                input.sendKeys(Keys.BACK_SPACE);
-            }
-        }
-        input.sendKeys(text);
-        wait.until(ExpectedConditions.domPropertyToBe(input, "value", text));
     }
 
     @Step("Enter Vehicle Type: {vehicleType}")
@@ -776,6 +729,14 @@ public class PermitsPage extends BasePage<PermitsPage> {
         Assertions.myAssertFalse(isPermitListed(plate),
                 "A permit already exists for the generated plate: " + plate);
         return this;
+    }
+
+    // A vehicle that passes before its permit starts is saved in Gates instead of Visitors Log
+    @Step("Verify a permit created now is already valid")
+    public static void verifyNewPermitIsValidNow() {
+        LocalTime now = LocalTime.now();
+        Assertions.myAssertTrue(now.isAfter(PERMIT_START_TIME) && now.isBefore(PERMIT_END_TIME),
+                "Permits are valid from " + PERMIT_START_TIME + " to " + PERMIT_END_TIME + " but it is " + now);
     }
 
     private void verifyPermitSaved(String expectedMessage) {

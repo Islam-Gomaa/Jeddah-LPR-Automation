@@ -47,5 +47,18 @@
     "REQUIRED_FIELD_MESSAGE" : "This field is required",
     "INCOMPLETE_PLATE_MESSAGE" : "Please enter both letters and numbers",
     "TYPE_REQUIRED_MESSAGE" : "The type field is required."
+  },
+  "VisitorsLog": {
+    "DETECTION_STATUS": "Confirmed",
+    "STATUS_NOTES": "Automation status change"
+  },
+  "Complaints": {
+    "NAME_EN": "Automation complaint",
+    "NAME_AR": "بلاغ آلي",
+    "DETAILS_EN": "Created by the visitors log automation",
+    "DETAILS_AR": "تم إنشاؤه بواسطة الاختبار الآلي",
+    "ASSIGNED_USER": "test",
+    "STAGE": "On Progress",
+    "PRIORITY": "Low"
   }
 }
