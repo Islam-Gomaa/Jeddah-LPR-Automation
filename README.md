@@ -82,7 +82,12 @@ environment=stage
 browser=chrome
 timeout=10
 polling=500
+ffmpegPath=
 ```
+
+`ffmpegPath` is the FFmpeg executable that records the tests on Windows and macOS. Leave it empty to use the `ffmpeg` on
+`PATH`, or set it for one run with `mvn test -DffmpegPath=/path/to/ffmpeg`. Without FFmpeg the tests run unrecorded.
+macOS also needs the Screen Recording permission for the terminal or IDE that runs the tests.
 
 ---
 

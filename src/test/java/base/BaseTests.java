@@ -68,8 +68,6 @@ public class BaseTests {
 
         recorder.stopRecording();
 
-        System.out.println("Recording stopped");
-
         // A failed test may leave the browser in any state, so the next test gets a new one
         if (!reuseBrowser() || !result.isSuccess()) {
             quitBrowser();
