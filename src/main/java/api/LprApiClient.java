@@ -12,6 +12,9 @@ import static io.restassured.RestAssured.given;
 
 public class LprApiClient {
 
+    private static final String DEFAULT_LOCATION_ID = "2";
+    private static final String DEFAULT_TYPE = "1";
+
     private String generatedPlateEn;
     private String generatedPlateAr;
     private String generatedDate;
@@ -26,8 +29,29 @@ public class LprApiClient {
             String X_TOKEN,
             String ENDPOINT) {
 
-        // Generate Saudi plate
-        SaudiPlate plate = SaudiPlateGenerator.generateRandomPlate();
+        return sendVehiclePassage(
+                SaudiPlateGenerator.generateRandomPlate(),
+                DEFAULT_LOCATION_ID,
+                DEFAULT_TYPE,
+                carImage,
+                plateImage,
+                X_TOKEN,
+                ENDPOINT
+        );
+    }
+
+    /*
+     * Send Vehicle Passage Request for an existing plate, at the given location
+     */
+
+    public Response sendVehiclePassage(
+            SaudiPlate plate,
+            String locationId,
+            String type,
+            Path carImage,
+            Path plateImage,
+            String X_TOKEN,
+            String ENDPOINT) {
 
         generatedPlateEn = plate.getPlateEn();
         generatedPlateAr = plate.getPlateAr();
@@ -73,7 +97,7 @@ public class LprApiClient {
 
                     .multiPart(
                             "location_id",
-                            "2"
+                            locationId
                     )
 
                     .multiPart(
@@ -88,7 +112,7 @@ public class LprApiClient {
 
                     .multiPart(
                             "type",
-                            "1"
+                            type
                     )
 
                     .multiPart(

@@ -82,7 +82,12 @@ environment=stage
 browser=chrome
 timeout=10
 polling=500
+ffmpegPath=
 ```
+
+`ffmpegPath` is the FFmpeg executable that records the tests on Windows and macOS. Leave it empty to use the `ffmpeg` on
+`PATH`, or set it for one run with `mvn test -DffmpegPath=/path/to/ffmpeg`. Without FFmpeg the tests run unrecorded.
+macOS also needs the Screen Recording permission for the terminal or IDE that runs the tests.
 
 ---
 
@@ -184,6 +189,44 @@ Generate the report using:
 ```
 allure serve allure-results
 ```
+
+---
+
+## Architecture Standard: Page Object-Centric Design (mandatory)
+
+Page Objects are the primary implementation layer and test classes stay as thin as reasonably possible. This
+applies to every existing and future module, and to new tests, maintenance, refactoring and bug fixes.
+
+| Module | Test Class | Page Object |
+|---|---|---|
+| Permits | `Permits.java` | `PermitsPage.java` |
+| Visitor Cars | `VisitorCars.java` | `VisitorCarsPage.java` |
+| Any other module | Its test class | Its Page Object |
+
+**Page Objects** (`src/main/java/pages/`) own everything specific to their module:
+
+- Locators, UI interactions, navigation and waits.
+- Helpers and workflows: forms, search and filtering, table operations, creating, editing and deleting records.
+- Assertions and validations, as reusable `verify...` methods that use `utils.Assertions`.
+
+Group them in sections such as Locators, Form Actions, Table, Helpers, and Assertions and Validations.
+
+**Test classes** (`src/test/java/tests/`) contain only:
+
+- TestNG annotations, lifecycle and `@Test` methods that read as a sequence of business actions.
+- Tracking of the records a test created, and the decision whether and when to clean them up.
+- Coordination between modules, and checks about the scenario itself rather than a module's UI.
+
+**Before adding code to a test class**, ask whether it is specific to a module, uses or verifies its UI, or could be
+reused by another test. If so, and it needs nothing from the test layer, it must go in the Page Object.
+
+**Boundaries**
+
+- `src/main/java` never depends on `src/test/java`.
+- Split methods with mixed responsibilities, and never implement the same logic in both places.
+- A workflow belongs to the Page Object of the module whose UI it uses, even if another module's test calls it.
+- Functionality shared by several modules goes in the existing shared components. Avoid new framework layers.
+- Moving only the UI steps is not enough if the helper or verification method itself stays in the test class.
 
 ---
 

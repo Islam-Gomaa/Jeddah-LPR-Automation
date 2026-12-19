@@ -1,6 +1,7 @@
 package pages;
 
 import api.SaudiPlate;
+import data.Permits;
 import io.qameta.allure.Step;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -13,6 +14,9 @@ import java.util.regex.Pattern;
 import org.openqa.selenium.*;
 import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.WebDriverWait;
+import utilities.ConfigReader;
+import utils.Assertions;
+import utils.TextUtils;
 
 public class PermitsPage extends BasePage<PermitsPage> {
 
@@ -35,9 +39,20 @@ public class PermitsPage extends BasePage<PermitsPage> {
     private static final Pattern DAY_ARIA_LABEL_DATE =
             Pattern.compile("[A-Za-z]+ \\d{1,2}, \\d{4}$");
 
+    private static final String SEARCH_FINISHED_SCRIPT =
+            "const request = performance.getEntriesByType('resource')"
+                    + ".filter(e => e.name.includes('/visitors?') && e.name.includes(arguments[0])).pop();"
+                    + "return !!request && request.responseStatus === 200"
+                    + " && !document.querySelector('.v-data-table-rows-loading')"
+                    + " && !!document.querySelector('tbody tr td:nth-child(2), tr.v-data-table-rows-no-data');";
+
     private static final int ARABIC_PLATE_GROUP = 1;
     private static final int ENGLISH_PLATE_GROUP = 2;
     private static final int MAX_MONTH_NAVIGATIONS = 240;
+
+    // Validity of the permits created by the helpers: from today to the last day of the month
+    private static final LocalTime PERMIT_START_TIME = LocalTime.of(8, 30);
+    private static final LocalTime PERMIT_END_TIME = LocalTime.of(23, 45);
 
     private final WebDriverWait wait;
     private WebElement permitForm;
@@ -71,31 +86,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
 
     private final By closeFormBtn =
             By.xpath("//div[contains(@class,'v-dialog')]//button[normalize-space()='Close']");
-
-    // Column that wraps a form field (label, input and validation message)
-    private String fieldColumn(String fieldLabel) {
-        return "//div[contains(@class,'v-dialog')]"
-                + "//div[contains(@class,'field-label') and normalize-space()='" + fieldLabel + "']"
-                + "/ancestor::div[contains(@class,'v-col')][1]";
-    }
-
-    private By selectField(String fieldLabel) {
-        return By.xpath(fieldColumn(fieldLabel) + "//div[@role='combobox']");
-    }
-
-    private By selectedValue(String fieldLabel) {
-        return By.xpath(fieldColumn(fieldLabel) + "//*[contains(@class,'v-select__selection-text')]");
-    }
-
-    private By validationMessage(String fieldLabel) {
-        return By.xpath(fieldColumn(fieldLabel) + "//div[contains(@class,'v-messages__message')]");
-    }
-
-    private By dropdownOption(String optionText) {
-        return By.xpath(
-                "//div[contains(@class,'v-overlay--active')]"
-                        + "//div[@role='option'][normalize-space()='" + optionText + "']");
-    }
 
     // group 1 = Arabic plate, group 2 = English plate
     private By getPlateInput(String inputMode, int character, int group) {
@@ -158,8 +148,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
     // Locators: Table & Pop-ups
 
     private final By noDataRow = By.cssSelector("tr.v-data-table-rows-no-data");
-
-    private final By popupContainer = By.cssSelector(".swal2-container");
 
     private final By errorPopup = By.cssSelector(".swal2-popup.swal2-icon-error");
 
@@ -274,13 +262,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return this;
     }
 
-    private PermitsPage selectFromDropdown(String fieldLabel, String option) {
-        click(selectField(fieldLabel));
-        wait.until(ExpectedConditions.elementToBeClickable(dropdownOption(option))).click();
-        wait.until(ExpectedConditions.textToBe(selectedValue(fieldLabel), option));
-        return this;
-    }
-
     @Step("Select Permit Type: {type}")
     public PermitsPage selectPermitType(String type) {
         return selectFromDropdown(TYPE_FIELD, type);
@@ -289,21 +270,6 @@ public class PermitsPage extends BasePage<PermitsPage> {
     @Step("Select Project: {projectName}")
     public PermitsPage selectProject(String projectName) {
         return selectFromDropdown(PROJECT_FIELD, projectName);
-    }
-
-    private void typeText(By locator, String text) {
-        WebElement input = wait.until(ExpectedConditions.elementToBeClickable(locator));
-
-        // clear() is not used: the Edit form restores the saved value once the input is focused again
-        String current = input.getDomProperty("value");
-        if (current != null && !current.isEmpty()) {
-            input.sendKeys(Keys.END);
-            for (int i = 0; i < current.length(); i++) {
-                input.sendKeys(Keys.BACK_SPACE);
-            }
-        }
-        input.sendKeys(text);
-        wait.until(ExpectedConditions.domPropertyToBe(input, "value", text));
     }
 
     @Step("Enter Vehicle Type: {vehicleType}")
@@ -509,21 +475,17 @@ public class PermitsPage extends BasePage<PermitsPage> {
 
     @Step("Wait for pop-up to close")
     public PermitsPage waitForPopupToClose() {
-        WebElement popup = driver.findElement(popupContainer);
+        // The popup closes by itself, so it may already be gone
         new WebDriverWait(driver, Duration.ofSeconds(15))
-                .until(ExpectedConditions.invisibilityOf(popup));
+                .until(d -> Boolean.TRUE.equals(js.executeScript(
+                        "return !document.querySelector('.swal2-container');")));
         return this;
     }
 
     // Table
     @Step("Check permit is displayed in table: {plate}")
     public boolean isPermitDisplayedInTable(SaudiPlate plate) {
-        try {
-            wait.until(ExpectedConditions.visibilityOfElementLocated(permitRowLocator(plate)));
-            return true;
-        } catch (TimeoutException e) {
-            return false;
-        }
+        return isRowDisplayed(permitRowLocator(plate));
     }
 
     @Step("Check table shows no data")
@@ -556,6 +518,16 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return getText(permitCell(plate, 3));
     }
 
+    // Reads the saved plate back in the format of the API, e.g. "SEJ - 6423" in the table is "6423 SEJ" in the API
+    @Step("Get saved plate of permit: {plate}")
+    public SaudiPlate getSavedPlate(SaudiPlate plate) {
+        String[] english = getPlateEnglishInTable(plate).replaceAll("\\s", "").split("-");
+        String[] arabic = TextUtils.normalizeArabicNumbers(getPlateArabicInTable(plate))
+                .replaceAll("\\s", "").split("-");
+        return new SaudiPlate(Integer.parseInt(english[1]),
+                english[1] + " " + english[0], arabic[0] + " " + arabic[1]);
+    }
+
     @Step("Get driver in table")
     public String getDriverInTable(SaudiPlate plate) {
         return getText(permitCell(plate, 4));
@@ -571,15 +543,9 @@ public class PermitsPage extends BasePage<PermitsPage> {
         return getText(permitCell(plate, 6));
     }
 
-    @Step("Delete permit: {plate}")
-    public PermitsPage deletePermit(SaudiPlate plate) {
-        getPermitRow(plate);
-        click(permitDeleteBtn(plate));
-        wait.until(ExpectedConditions.elementToBeClickable(popupConfirmBtn)).click();
-        // The row disappears while the request is still running, so wait for the reloaded table
-        new WebDriverWait(driver, Duration.ofSeconds(15))
-                .until(ExpectedConditions.presenceOfElementLocated(loadedTableWithoutPermit(plate)));
-        return this;
+    @Step("Get creation date in table")
+    public String getCreationDateInTable(SaudiPlate plate) {
+        return getText(permitCell(plate, 7));
     }
 
     @Step("Edit permit: {plate}")
@@ -587,6 +553,257 @@ public class PermitsPage extends BasePage<PermitsPage> {
         getPermitRow(plate);
         click(permitEditBtn(plate));
         permitForm = wait.until(ExpectedConditions.visibilityOfElementLocated(permitFormLocator));
+        return this;
+    }
+
+    // Helpers: Permit records
+
+    // Loads the system first because the Visits menu must be collapsed before opening a page from it
+    @Step("Open Permits page")
+    public PermitsPage open() {
+        driver.get(ConfigReader.get("baseUrl"));
+        openPermits();
+        return this;
+    }
+
+    @Step("Search permit: {plate}")
+    public PermitsPage searchPermit(SaudiPlate plate) {
+        return searchInputs(String.valueOf(plate.getPlateNumber()));
+    }
+
+    private boolean isTableEmpty() {
+        return Boolean.TRUE.equals(js.executeScript(
+                "return !!document.querySelector('tr.v-data-table-rows-no-data');"));
+    }
+
+    @Step("Search permit and check it is listed: {plate}")
+    public boolean isPermitListed(SaudiPlate plate) {
+        js.executeScript("performance.clearResourceTimings();");
+        searchPermit(plate);
+        // The response tells an empty result from a table that is still loading, without waiting for a timeout
+        new WebDriverWait(driver, Duration.ofSeconds(20))
+                .withMessage("Permits search did not finish: " + plate)
+                .until(d -> Boolean.TRUE.equals(js.executeScript(SEARCH_FINISHED_SCRIPT,
+                        "search=" + plate.getPlateNumber() + "&")));
+        return !isTableEmpty() && isPermitDisplayedInTable(plate);
+    }
+
+    @Step("Wait for popup to close and search the saved permit: {plate}")
+    public PermitsPage searchSavedPermit(SaudiPlate plate) {
+        return waitForPopupToClose().searchPermit(plate);
+    }
+
+    // English plate as the table shows it, without spaces, e.g. "SEJ-6423"
+    public static String tablePlateEnglish(SaudiPlate plate) {
+        return englishLetters(plate) + "-" + plate.getPlateNumber();
+    }
+
+    // Arabic plate as the table shows it, without spaces and with the digits normalized
+    public static String tablePlateArabic(SaudiPlate plate) {
+        return plate.getPlateAr().split(" ")[0] + "-" + plate.getPlateNumber();
+    }
+
+    private PermitsPage selectPermitPeriod() {
+        LocalDate today = LocalDate.now();
+        return selectStartDateTime(today, PERMIT_START_TIME)
+                .selectEndDateTime(YearMonth.from(today).atEndOfMonth(), PERMIT_END_TIME);
+    }
+
+    @Step("Fill Employee permit form: {plate}")
+    public PermitsPage fillEmployeePermitForm(SaudiPlate plate, Permits data) {
+        return enterPlateNumber(plate)
+                .selectPermitType(data.employeeType)
+                .enterVehicleType(data.VEHICLE_TYPE)
+                .enterDriver(data.DRIVER)
+                .selectProject(data.PROJECT)
+                .selectPermitPeriod();
+    }
+
+    @Step("Fill Visitor permit form: {plate}")
+    public PermitsPage fillVisitorPermitForm(SaudiPlate plate, Permits data) {
+        return enterPlateNumber(plate)
+                .selectPermitType(data.visitorType)
+                .enterVehicleType(data.VEHICLE_TYPE)
+                .enterDriver(data.DRIVER)
+                .enterVisitReason(data.VISIT_REASON)
+                .selectPermitPeriod();
+    }
+
+    @Step("Create Employee permit: {plate}")
+    public PermitsPage createEmployeePermit(SaudiPlate plate, Permits data) {
+        return clickAddPermitBtn()
+                .fillEmployeePermitForm(plate, data)
+                .clickSavePermit();
+    }
+
+    @Step("Create Visitor permit: {plate}")
+    public PermitsPage createVisitorPermit(SaudiPlate plate, Permits data) {
+        return clickAddPermitBtn()
+                .fillVisitorPermitForm(plate, data)
+                .clickSavePermit();
+    }
+
+    @Step("Change vehicle type and driver in the open Edit form")
+    public PermitsPage updateVehicleTypeAndDriver(Permits data) {
+        return enterVehicleType(data.EDITED_VEHICLE_TYPE)
+                .enterDriver(data.EDITED_DRIVER)
+                .clickSavePermit();
+    }
+
+    @Step("Convert the permit in the open Edit form to a Visitor permit")
+    public PermitsPage convertToVisitorPermit(Permits data) {
+        return selectPermitType(data.visitorType)
+                .enterVisitReason(data.VISIT_REASON)
+                .clickSavePermit();
+    }
+
+    private boolean isRowDisplayed(By row) {
+        try {
+            wait.until(ExpectedConditions.visibilityOfElementLocated(row));
+            return true;
+        } catch (TimeoutException e) {
+            return false;
+        }
+    }
+
+    // The row disappears while the request is still running, so wait for the reloaded table
+    private PermitsPage confirmDelete(By loadedTableWithoutPermit) {
+        wait.until(ExpectedConditions.elementToBeClickable(popupConfirmBtn)).click();
+        new WebDriverWait(driver, Duration.ofSeconds(15))
+                .until(ExpectedConditions.presenceOfElementLocated(loadedTableWithoutPermit));
+        return this;
+    }
+
+    @Step("Delete permit: {plate}")
+    public PermitsPage deletePermit(SaudiPlate plate) {
+        getPermitRow(plate);
+        click(permitDeleteBtn(plate));
+        return confirmDelete(loadedTableWithoutPermit(plate));
+    }
+
+    // Deleting a visitor car clears the plate of its permit, so such a permit can only be found by its ID
+    private By permitRowById(String id) {
+        return By.xpath("//tbody//tr[td[1][normalize-space()='" + id + "']]");
+    }
+
+    @Step("Check permit is displayed in table by ID: {id}")
+    public boolean isPermitDisplayedInTable(String id) {
+        return isRowDisplayed(permitRowById(id));
+    }
+
+    @Step("Delete permit by ID: {id}")
+    public PermitsPage deletePermit(String id) {
+        WebElement row = wait.until(ExpectedConditions.visibilityOfElementLocated(permitRowById(id)));
+        row.findElement(By.xpath(".//button[contains(@class,'delete')]")).click();
+        return confirmDelete(By.xpath(
+                "//tbody[not(.//tr[td[1][normalize-space()='" + id + "']])][.//tr[td[2]]]"));
+    }
+
+    @Step("Open Permits page and delete permit: {plate}")
+    public PermitsPage openAndDeletePermit(SaudiPlate plate) {
+        return open()
+                .searchPermit(plate)
+                .verifyPermitIsDisplayed(plate)
+                .deletePermit(plate);
+    }
+
+
+    // Assertions and Validations
+
+    @Step("Verify permit is displayed in table: {plate}")
+    public PermitsPage verifyPermitIsDisplayed(SaudiPlate plate) {
+        Assertions.myAssertTrue(isPermitDisplayedInTable(plate),
+                "Permit is not displayed in the table: " + plate);
+        return this;
+    }
+
+    @Step("Verify permit is displayed in table by ID: {id}")
+    public PermitsPage verifyPermitIsDisplayed(String id) {
+        Assertions.myAssertTrue(isPermitDisplayedInTable(id),
+                "Permit is not displayed in the table, ID: " + id);
+        return this;
+    }
+
+    @Step("Verify no permit uses the plate: {plate}")
+    public PermitsPage verifyPlateIsUnused(SaudiPlate plate) {
+        Assertions.myAssertFalse(isPermitListed(plate),
+                "A permit already exists for the generated plate: " + plate);
+        return this;
+    }
+
+    // A vehicle that passes before its permit starts is saved in Gates instead of Visitors Log
+    @Step("Verify a permit created now is already valid")
+    public static void verifyNewPermitIsValidNow() {
+        LocalTime now = LocalTime.now();
+        Assertions.myAssertTrue(now.isAfter(PERMIT_START_TIME) && now.isBefore(PERMIT_END_TIME),
+                "Permits are valid from " + PERMIT_START_TIME + " to " + PERMIT_END_TIME + " but it is " + now);
+    }
+
+    private void verifyPermitSaved(String expectedMessage) {
+        Assertions.myAssertTrue(isPermitFormClosed(), "Permit form did not close after saving");
+
+        waitForSuccessMessage(expectedMessage);
+        Assertions.myAssertEquals(getSuccessMessage(), getSuccessMessageText(), expectedMessage,
+                "Permit was not saved");
+    }
+
+    @Step("Verify permit is created: {plate}")
+    public PermitsPage verifyPermitCreated(SaudiPlate plate, String expectedType, Permits data) {
+        verifyPermitSaved(data.CREATED_MESSAGE);
+        searchSavedPermit(plate);
+        verifyPermitIsDisplayed(plate);
+
+        Assertions.myAssertEqualsIgnoreSpaces(getPermitRow(plate),
+                getPlateEnglishInTable(plate), tablePlateEnglish(plate), "Incorrect English plate in table");
+        Assertions.myAssertEqualsIgnoreSpaces(getPermitRow(plate),
+                TextUtils.normalizeArabicNumbers(getPlateArabicInTable(plate)), tablePlateArabic(plate),
+                "Incorrect Arabic plate in table");
+        return verifyTypeInTable(plate, expectedType);
+    }
+
+    @Step("Verify permit is updated: {plate}")
+    public PermitsPage verifyPermitUpdated(SaudiPlate plate, String permitId, Permits data) {
+        verifyPermitSaved(data.UPDATED_MESSAGE);
+        searchSavedPermit(plate);
+        verifyPermitIsDisplayed(plate);
+
+        Assertions.myAssertEquals(getPermitRow(plate), getPermitIdInTable(plate), permitId,
+                "A different permit record was updated");
+        return this;
+    }
+
+    @Step("Verify driver in table: {expectedDriver}")
+    public PermitsPage verifyDriverInTable(SaudiPlate plate, String expectedDriver) {
+        Assertions.myAssertEquals(getPermitRow(plate), getDriverInTable(plate), expectedDriver,
+                "Incorrect driver in table");
+        return this;
+    }
+
+    @Step("Verify project in table: {expectedProject}")
+    public PermitsPage verifyProjectInTable(SaudiPlate plate, String expectedProject) {
+        Assertions.myAssertEquals(getPermitRow(plate), getProjectInTable(plate), expectedProject,
+                "Incorrect project in table");
+        return this;
+    }
+
+    @Step("Verify permit type in table: {expectedType}")
+    public PermitsPage verifyTypeInTable(SaudiPlate plate, String expectedType) {
+        Assertions.myAssertEquals(getPermitRow(plate), getPermitTypeInTable(plate), expectedType.toUpperCase(),
+                "Incorrect permit type in table");
+        return this;
+    }
+
+    @Step("Verify vehicle type in Edit form: {expectedVehicleType}")
+    public PermitsPage verifyVehicleTypeInEditForm(String expectedVehicleType) {
+        Assertions.myAssertEquals(getVehicleTypeInput(), getVehicleTypeValue(), expectedVehicleType,
+                "Incorrect vehicle type in Edit form");
+        return this;
+    }
+
+    @Step("Verify reason for visit in Edit form: {expectedReason}")
+    public PermitsPage verifyVisitReasonInEditForm(String expectedReason) {
+        Assertions.myAssertEquals(getVisitReasonInput(), getVisitReasonValue(), expectedReason,
+                "Incorrect reason for visit");
         return this;
     }
 }
